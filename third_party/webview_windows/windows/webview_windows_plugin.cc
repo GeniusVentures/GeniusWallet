@@ -5,6 +5,7 @@
 #include <flutter/standard_method_codec.h>
 #include <windows.h>
 
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -204,11 +205,14 @@ void WebviewWindowsPlugin::CreateWebviewInstance(
                             std::unique_ptr<WebviewCreationError> error) {
         if (!webview) {
           if (error) {
+            char hr[11];  // "0x" + 8 hex digits + NUL
+            std::snprintf(
+                hr, sizeof(hr), "%#010x",
+                static_cast<unsigned int>(error->hr));
             return shared_result->Error(
                 kErrorCodeWebviewCreationFailed,
-                std::format(
-                    "Creating the webview failed: {} (HRESULT: {:#010x})",
-                    error->message, error->hr));
+                "Creating the webview failed: " + error->message +
+                    " (HRESULT: " + hr + ")");
           }
           return shared_result->Error(kErrorCodeWebviewCreationFailed,
                                       "Creating the webview failed.");

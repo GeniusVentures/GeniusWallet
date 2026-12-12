@@ -3,8 +3,6 @@
 #include <flutter/event_stream_handler_functions.h>
 #include <flutter/method_result_functions.h>
 
-#include <format>
-
 #ifdef HAVE_FLUTTER_D3D_TEXTURE
 #include "texture_bridge_gpu.h"
 #else
@@ -178,7 +176,7 @@ WebviewBridge::WebviewBridge(flutter::BinaryMessenger* messenger,
   //});
 
   const auto method_channel_name =
-      std::format("io.jns.webview.win/{}", texture_id_);
+      "io.jns.webview.win/" + std::to_string(texture_id_);
   method_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           messenger, method_channel_name,
@@ -188,7 +186,7 @@ WebviewBridge::WebviewBridge(flutter::BinaryMessenger* messenger,
   });
 
   const auto event_channel_name =
-      std::format("io.jns.webview.win/{}/events", texture_id_);
+      "io.jns.webview.win/" + std::to_string(texture_id_) + "/events";
   event_channel_ =
       std::make_unique<flutter::EventChannel<flutter::EncodableValue>>(
           messenger, event_channel_name,

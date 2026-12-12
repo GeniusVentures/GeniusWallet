@@ -6,5 +6,8 @@ Patched, all additive and off unless the app asks:
   message (get_Source), a top-level navigation allowlist enforced in
   NavigationStarting, the URI of a suppressed popup, and a user agent getter.
 - windows/webview_bridge.cc: the events and methods that carry them.
+- windows/webview.cc, windows/webview_bridge.cc,
+  windows/webview_windows_plugin.cc, windows/CMakeLists.txt: built as C++17;
+  the four std::format calls replaced with concatenation and snprintf.
 - lib/src/webview.dart: webMessageWithSource, navigationBlocked,
   newWindowRequested, setTopLevelAllowlist and getUserAgent.

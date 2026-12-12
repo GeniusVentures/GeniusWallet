@@ -2,7 +2,6 @@
 
 #include <wrl.h>
 
-#include <format>
 #include <iostream>
 
 #include "util/composition.desktop.interop.h"
@@ -486,7 +485,8 @@ bool Webview::SetCacheDisabled(bool disabled) {
   if (!IsValid()) {
     return false;
   }
-  std::string json = std::format("{{\"disableCache\":{}}}", disabled);
+  std::string json =
+      std::string("{\"disableCache\":") + (disabled ? "true" : "false") + "}";
   return webview_->CallDevToolsProtocolMethod(L"Network.setCacheDisabled",
                                               util::Utf16FromUtf8(json).c_str(),
                                               nullptr) == S_OK;

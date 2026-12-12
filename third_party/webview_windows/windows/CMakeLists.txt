@@ -76,7 +76,7 @@ else()
 endif()
 
 apply_standard_settings(${PLUGIN_NAME})
-target_compile_features(${PLUGIN_NAME} PUBLIC cxx_std_20) # For std::format support
+target_compile_features(${PLUGIN_NAME} PUBLIC cxx_std_17)
 
 set_target_properties(${PLUGIN_NAME} PROPERTIES CXX_VISIBILITY_PRESET hidden)
 
