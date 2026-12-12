@@ -708,8 +708,9 @@ class GnusRpcHandler {
     return {...intent.toContract(), 'result': null};
   }
 
-  /// Prices [job] through the owner: the whole-GNUS SDK cost, its contract
-  /// base-unit string, and the dev fixture's balance when one answered.
+  /// Prices [job] through the owner: the SDK cost in Minions (1 GNUS = 1e6),
+  /// its contract base-unit string, and the dev fixture's balance when one
+  /// answered.
   Future<({int minions, String cost, double? fixtureBalance})> _priceJob(
     Map<String, dynamic> job,
   ) async {
@@ -1265,7 +1266,7 @@ class GnusRpcHandler {
     var hashWritten = false;
     final result = await _jobs.submit(
       facts,
-      jobCost: minions,
+      jobCostMinions: minions,
       jobJson: job,
       // The last moment a revoke can still stop the spend: the confirm can
       // be minutes old, and signing takes a few RPC round trips.

@@ -54,7 +54,10 @@ const gnusTestWallet = Wallet(
 /// them from settable fields. Anything it does not override throws.
 class FakeGnusApi implements GeniusApi {
   bool sdkInitialized = true;
-  int costResponse = 1234;
+
+  /// What `GeniusSDKGetCost` answers: Minions (1 GNUS = 1e6). The default is
+  /// 1234 GNUS, the dev fixture's own priced job.
+  int costResponse = 1234000000;
   bool costThrows = false;
   ApiResponse<String> gasResponse = ApiResponse.success('1.00 Gwei');
   ApiResponse<String> burnResponse = ApiResponse.success(gnusTestBurnHash);
@@ -86,6 +89,9 @@ class FakeGnusApi implements GeniusApi {
 
   /// Ordered: `cost`, `gas`, `burn`, `process`.
   final List<String> calls = [];
+
+  /// The whole-GNUS amount each burn was asked to spend, in call order.
+  final List<String> burnAmounts = [];
 
   int count(String call) => calls.where((c) => c == call).length;
 
@@ -149,6 +155,7 @@ class FakeGnusApi implements GeniusApi {
     Future<void> Function(String txHash)? beforeBroadcast,
   }) async {
     calls.add('burn');
+    burnAmounts.add(amountToBurn);
     final signed = burnResponse.data ?? signedHashOnError;
     if (signed != null) {
       await onSigned?.call();

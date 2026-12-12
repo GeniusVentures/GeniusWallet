@@ -454,8 +454,8 @@ class Web3 {
         amountToBurn,
         int.parse(tokenDecimals.first.toString()),
       );
-      if (burnAmountConverted == null) {
-        return ApiResponse.error("Invalid amount or token decimals");
+      if (burnAmountConverted == null || burnAmountConverted == BigInt.zero) {
+        return ApiResponse.error('Invalid amount to bridge: $amountToBurn');
       }
 
       final callResponse = await resolveBridgeOutCall(

@@ -1,27 +1,33 @@
 import 'dart:math' show pow;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:genius_api/genius_api.dart' show minionsToGnus;
 import 'package:genius_api/web3/utilities.dart' show gnusBurnBaseUnits;
 import 'package:genius_wallet/gnus_bridge/gnus_amounts.dart';
 import 'package:genius_wallet/squid_router/squid_util.dart';
 
 void main() {
   test('cost conversion is exact and rejects a non-positive cost', () {
-    expect(gnusCostBaseUnits(1), '1000000000000000000');
-    expect(gnusCostBaseUnits(1234), '1234000000000000000000');
+    // The SDK answers in Minions (1 GNUS = 1e6), so 1 is dust, not 1 GNUS.
+    expect(gnusCostBaseUnits(1), '1000000000000');
+    expect(gnusCostBaseUnits(1234), '1234000000000000');
+    expect(gnusCostBaseUnits(1234000000), '1234000000000000000000');
     expect(gnusCostBaseUnits(0), isNull);
     expect(gnusCostBaseUnits(-5), isNull);
   });
 
   test('the burn converts exactly the cost the confirm shows', () {
-    // 2363 is the first odd cost a double product cannot hold.
     for (final minions in [1, 1234, 2363, 999999999]) {
       final shown = BigInt.parse(gnusCostBaseUnits(minions)!);
-      expect(gnusBurnBaseUnits('$minions', 18), shown, reason: '$minions');
+      final burned = gnusBurnBaseUnits(minionsToGnus(BigInt.from(minions)), 18);
+      expect(burned, shown, reason: '$minions');
     }
+    // A double product of the same GNUS amount cannot hold 18 digits.
     expect(
-      BigInt.from(double.parse('2363') * pow(10, 18)),
-      isNot(BigInt.parse(gnusCostBaseUnits(2363)!)),
+      BigInt.from(
+        double.parse(minionsToGnus(BigInt.from(123456789))) * pow(10, 18),
+      ),
+      isNot(BigInt.parse(gnusCostBaseUnits(123456789)!)),
     );
   });
 
@@ -83,9 +89,12 @@ void main() {
     expect(gnusGasPrice('1.00', 'POL'), isNull);
   });
 
-  test('a cost converted here displays as the whole number it came from', () {
+  test('a cost converted here displays as the whole GNUS it is worth', () {
     expect(
-      formatTokenAmount(BigInt.parse(gnusCostBaseUnits(1234)!), kGnusDecimals),
+      formatTokenAmount(
+        BigInt.parse(gnusCostBaseUnits(1234000000)!),
+        kGnusDecimals,
+      ),
       '1234',
     );
   });

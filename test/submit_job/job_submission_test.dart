@@ -146,13 +146,17 @@ void main() {
 
   group('submit', () {
     test('a successful burn and process returns JobDone', () async {
-      final result = await owner.submit(_facts, jobCost: 10, jobJson: _job);
+      final result = await owner.submit(
+        _facts,
+        jobCostMinions: 10,
+        jobJson: _job,
+      );
 
       expect(result, isA<JobDone>());
       expect((result as JobDone).txHash, '0xHASH');
       expect(api.burns, hasLength(1));
       final burn = api.burns.single;
-      expect(burn.amountToBurn, '10');
+      expect(burn.amountToBurn, '0.000010'); // 10 Minions, not 10 GNUS
       expect(burn.destinationChainId, 15305752297694);
       expect(burn.sourceChainId, 1);
       expect(burn.contractAddress, '0xGNUS');
@@ -165,7 +169,7 @@ void main() {
       final node = '0x${'ab' * 64}';
       await owner.submit(
         _facts,
-        jobCost: 10,
+        jobCostMinions: 10,
         jobJson: _job,
         expectedNode: node,
       );
@@ -176,7 +180,7 @@ void main() {
     test(
       'with no node account the burn leaves the destination to the API',
       () async {
-        await owner.submit(_facts, jobCost: 10, jobJson: _job);
+        await owner.submit(_facts, jobCostMinions: 10, jobJson: _job);
 
         expect(api.burns.single.sgnsAccount, isNull);
       },
@@ -233,7 +237,7 @@ void main() {
         () async {
           final result = await owner.submit(
             input.facts,
-            jobCost: input.cost,
+            jobCostMinions: input.cost,
             jobJson: input.job,
           );
 
@@ -249,7 +253,11 @@ void main() {
       () async {
         api.bridgeOutResponse = ApiResponse.error('boom');
 
-        final result = await owner.submit(_facts, jobCost: 10, jobJson: _job);
+        final result = await owner.submit(
+          _facts,
+          jobCostMinions: 10,
+          jobJson: _job,
+        );
 
         expect(result, isA<JobBridgeFailed>());
         expect(api.processed, isEmpty);
@@ -259,7 +267,11 @@ void main() {
     test('an unconfirmed burn returns its hash and does not process', () async {
       api.bridgeOutResponse = ApiResponse.unconfirmed('0xHASH', 'reset');
 
-      final result = await owner.submit(_facts, jobCost: 10, jobJson: _job);
+      final result = await owner.submit(
+        _facts,
+        jobCostMinions: 10,
+        jobJson: _job,
+      );
 
       expect(result, isA<JobBurnUnconfirmed>());
       expect((result as JobBurnUnconfirmed).bridgeHash, '0xHASH');
@@ -273,7 +285,11 @@ void main() {
         bridgeCreditFailedMessage,
       );
 
-      final result = await owner.submit(_facts, jobCost: 10, jobJson: _job);
+      final result = await owner.submit(
+        _facts,
+        jobCostMinions: 10,
+        jobJson: _job,
+      );
 
       expect(result, isA<JobBridgedNotProcessed>());
       final bridged = result as JobBridgedNotProcessed;
@@ -288,7 +304,11 @@ void main() {
     test('a reverted burn is a settled failure and does not process', () async {
       api.bridgeOutResponse = ApiResponse.reverted('0xHASH', 'reverted');
 
-      final result = await owner.submit(_facts, jobCost: 10, jobJson: _job);
+      final result = await owner.submit(
+        _facts,
+        jobCostMinions: 10,
+        jobJson: _job,
+      );
 
       expect(result, isA<JobBridgeFailed>());
       expect((result as JobBridgeFailed).reverted, isTrue);
@@ -299,7 +319,11 @@ void main() {
       api.processResponse =
           GeniusNodeReturnValue.GENIUS_NODE_ERROR_PROCESS_IMAGE;
 
-      final result = await owner.submit(_facts, jobCost: 10, jobJson: _job);
+      final result = await owner.submit(
+        _facts,
+        jobCostMinions: 10,
+        jobJson: _job,
+      );
 
       expect(result, isA<JobBridgedNotProcessed>());
       final bridged = result as JobBridgedNotProcessed;
@@ -313,7 +337,11 @@ void main() {
     test('a process call that throws after the burn keeps the hash', () async {
       api.processThrows = true;
 
-      final result = await owner.submit(_facts, jobCost: 10, jobJson: _job);
+      final result = await owner.submit(
+        _facts,
+        jobCostMinions: 10,
+        jobJson: _job,
+      );
 
       expect(result, isA<JobBridgedNotProcessed>());
       final bridged = result as JobBridgedNotProcessed;
@@ -330,11 +358,11 @@ void main() {
         'nothing', () async {
       final release = Completer<void>();
       api.onBurn = () => release.future;
-      final first = owner.submit(_facts, jobCost: 10, jobJson: _job);
+      final first = owner.submit(_facts, jobCostMinions: 10, jobJson: _job);
 
       final second = await JobSubmission(
         geniusApi: api,
-      ).submit(_facts, jobCost: 10, jobJson: _job);
+      ).submit(_facts, jobCostMinions: 10, jobJson: _job);
 
       expect(second, isA<JobBusy>());
       release.complete();
@@ -345,7 +373,7 @@ void main() {
     test('the slot frees after a submit ends, failed or not', () async {
       api.bridgeOutResponse = ApiResponse.error('no');
       expect(
-        await owner.submit(_facts, jobCost: 10, jobJson: _job),
+        await owner.submit(_facts, jobCostMinions: 10, jobJson: _job),
         isA<JobBridgeFailed>(),
       );
       api.bridgeOutResponse = ApiResponse.success('0xHASH');
@@ -353,7 +381,7 @@ void main() {
       expect(
         await JobSubmission(
           geniusApi: api,
-        ).submit(_facts, jobCost: 10, jobJson: _job),
+        ).submit(_facts, jobCostMinions: 10, jobJson: _job),
         isA<JobDone>(),
       );
     });
@@ -367,7 +395,7 @@ void main() {
 
         final result = await owner.submit(
           _facts,
-          jobCost: 10,
+          jobCostMinions: 10,
           jobJson: _job,
           onBurned: (hash) async {
             api.order.add('onBurned');
@@ -387,7 +415,7 @@ void main() {
 
       final result = await owner.submit(
         _facts,
-        jobCost: 10,
+        jobCostMinions: 10,
         jobJson: _job,
         onBurned: (_) async => called = true,
       );
@@ -401,7 +429,7 @@ void main() {
 
       final result = await owner.submit(
         _facts,
-        jobCost: 0,
+        jobCostMinions: 0,
         jobJson: _job,
         onBurned: (_) async => called = true,
       );
@@ -413,7 +441,7 @@ void main() {
     test('a callback that throws still lets the process call run', () async {
       final result = await owner.submit(
         _facts,
-        jobCost: 10,
+        jobCostMinions: 10,
         jobJson: _job,
         onBurned: (_) async => throw StateError('disk full'),
       );
@@ -497,7 +525,7 @@ void main() {
       expect(result, isA<GasEstimateOk>());
       expect((result as GasEstimateOk).gas, '1.00 Gwei');
       final call = api.gasCalls.single;
-      expect(call.amountToBurn, '10');
+      expect(call.amountToBurn, '0.000010'); // 10 Minions, not 10 GNUS
       expect(call.destinationChainId, 15305752297694);
     });
 
@@ -561,7 +589,11 @@ void main() {
         expect(owner.fixtureBalance, isNull);
         expect((await owner.cost('{}')).fixtureBalance, isNull);
 
-        final result = await owner.submit(_facts, jobCost: 10, jobJson: _job);
+        final result = await owner.submit(
+          _facts,
+          jobCostMinions: 10,
+          jobJson: _job,
+        );
 
         expect(result, isA<JobDone>());
         expect(api.burns, hasLength(1));

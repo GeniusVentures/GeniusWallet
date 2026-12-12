@@ -137,10 +137,15 @@ class _SeededSubmitJobCubit extends SubmitJobCubit {
     required super.walletDetailsCubit,
     required super.gnusCubit,
     required super.geniusApi,
-    int jobCost = 0,
+    int jobCostMinions = 0,
     Map<String, dynamic> uploadedJson = const {},
   }) {
-    emit(state.copyWith(jobCost: jobCost, uploadedJson: uploadedJson));
+    emit(
+      state.copyWith(
+        jobCostMinions: jobCostMinions,
+        uploadedJson: uploadedJson,
+      ),
+    );
   }
 }
 
@@ -203,7 +208,7 @@ _Harness _build(
     walletDetailsCubit: walletDetailsCubit,
     gnusCubit: gnusCubit,
     geniusApi: geniusApi,
-    jobCost: seedJobCost,
+    jobCostMinions: seedJobCost,
     uploadedJson: seedUploadedJson,
   );
   return _Harness(cubit, walletDetailsCubit, gnusCubit);
@@ -249,7 +254,11 @@ void main() {
 
       final cost = await owner.cost('{}');
       final gas = await owner.estimateGas(_facts, 10);
-      final done = await owner.submit(_facts, jobCost: 10, jobJson: _job);
+      final done = await owner.submit(
+        _facts,
+        jobCostMinions: 10,
+        jobJson: _job,
+      );
 
       expect(cost, isA<JobCostOk>());
       expect(gas, isA<GasEstimateOk>());
@@ -370,7 +379,7 @@ void main() {
         await tester.runAsync(() => pick);
         await tester.pump();
 
-        expect(harness.cubit.state.jobCost, 10);
+        expect(harness.cubit.state.jobCostMinions, 10);
         expect(harness.cubit.state.isFilePickerOpen, isFalse);
         expect(harness.cubit.state.uploadedFileName, 'job.json');
       },

@@ -3,7 +3,6 @@ import 'dart:ffi' as ffi;
 import 'package:flutter/foundation.dart';
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
@@ -1453,8 +1452,10 @@ class GeniusApi {
       return null;
     }
     try {
-      final ptr = _ffiBridgePrebuilt.sgnsLib
-          .GeniusSDKGetMyTaskIds(limit, offset);
+      final ptr = _ffiBridgePrebuilt.sgnsLib.GeniusSDKGetMyTaskIds(
+        limit,
+        offset,
+      );
       // Newline-separated ids in an SDK-malloc'd buffer; free after reading.
       final raw = ptr.cast<Utf8>().toDartString();
       _ffiBridgePrebuilt.sgnsLib.GeniusSDKFree(ptr.cast<ffi.Void>());
@@ -1477,14 +1478,11 @@ class GeniusApi {
     }
     try {
       final taskPtr = taskId.toNativeUtf8().cast<Char>();
-      final array = _ffiBridgePrebuilt.sgnsLib
-          .GeniusSDKGetTaskResult(taskPtr);
+      final array = _ffiBridgePrebuilt.sgnsLib.GeniusSDKGetTaskResult(taskPtr);
       if (array.size == 0) {
         return null;
       }
-      return Uint8List.fromList(
-        array.ptr.asTypedList(array.size),
-      );
+      return Uint8List.fromList(array.ptr.asTypedList(array.size));
     } on ArgumentError {
       return null;
     }
@@ -2410,4 +2408,13 @@ int? gnusToMinions(String amount) {
     return null;
   }
   return minions;
+}
+
+/// [minions] (1 Minion = 1e-6 GNUS) as an exact GNUS string. Integer division
+/// only -- a float divide would lose precision a wallet balance cannot.
+String minionsToGnus(BigInt minions) {
+  final million = BigInt.from(1000000);
+  final whole = minions ~/ million;
+  final remainder = (minions % million).toString().padLeft(6, '0');
+  return '$whole.$remainder';
 }

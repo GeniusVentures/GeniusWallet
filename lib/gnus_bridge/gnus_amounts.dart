@@ -2,6 +2,7 @@
 // amount is an integer in base units of [kGnusDecimals], as a decimal string.
 // This file is the only place the unit is decided. BigInt and string only.
 
+import 'package:genius_api/genius_api.dart' show minionsToGnus;
 import 'package:genius_api/web3/utilities.dart' show gnusTokenDecimals;
 import 'package:genius_wallet/squid_router/squid_util.dart';
 
@@ -9,15 +10,16 @@ import 'package:genius_wallet/squid_router/squid_util.dart';
 /// so a cost in these units is exactly what `bridgeOut` burns.
 const int kGnusDecimals = gnusTokenDecimals;
 
-final BigInt _gnusScale = BigInt.from(10).pow(kGnusDecimals);
-
-/// The SDK job cost (whole GNUS, the integer `bridgeOut` burns) in base units,
-/// or null when it is not a positive cost.
-String? gnusCostBaseUnits(int wholeGnus) {
-  if (wholeGnus <= 0) {
+/// The SDK job cost, which `GeniusSDKGetCost` answers in Minions (1 GNUS =
+/// 1e6), in base units, or null when it is not a positive cost.
+String? gnusCostBaseUnits(int minions) {
+  if (minions <= 0) {
     return null;
   }
-  return (BigInt.from(wholeGnus) * _gnusScale).toString();
+  return toBaseUnits(
+    minionsToGnus(BigInt.from(minions)),
+    kGnusDecimals,
+  )?.toString();
 }
 
 final RegExp _gweiPattern = RegExp(r'^(\d+(?:\.\d+)?) Gwei$');

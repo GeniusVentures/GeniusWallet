@@ -794,7 +794,7 @@ void main() {
           walletAddress: gnusTestWalletAddress,
           gnusAddress: '0xGNUS',
         ),
-        jobCost: 1,
+        jobCostMinions: 1,
         jobJson: {'inputs': 'panel'},
       );
 
@@ -919,14 +919,28 @@ void main() {
 
     test('a balance a hair below the cost is -32011, not rounded up', () async {
       final h = await harness();
-      h.api.costResponse = 10;
-      h.api.gnusBalance = 9.99996;
+      h.api.costResponse = 1234000000;
+      h.api.gnusBalance = 1233.999999;
 
       final reply = await viaJson(h.build(), _origin, _submit, _params());
 
       expect(_error(reply)['code'], GnusRpcCode.insufficientFunds);
       expect(h.api.balanceReadFor, gnusTestWalletAddress);
       expect(h.confirms, isEmpty);
+    });
+
+    // The SDK cost is Minions (1 GNUS = 1e6): burning the integer as-is
+    // would spend a million times the job's price.
+    test('a Minions cost is burned and shown as GNUS, never as-is', () async {
+      final h = await harness();
+      h.api.costResponse = 78;
+
+      final reply = await viaJson(h.build(), _origin, _submit, _params());
+
+      expect(reply['result'], isNotNull);
+      expect(h.api.burnAmounts, ['0.000078']);
+      expect(h.confirms.single.cost, '78000000000000');
+      expect(h.store.byBurnHash(gnusTestBurnHash)!.cost, '78000000000000');
     });
 
     test('a balance exactly equal to the cost proceeds', () async {

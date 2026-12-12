@@ -151,7 +151,7 @@ class JobSubmission {
       if (DevMockJob.instance.costShouldFail) {
         return JobCostFailed(DevMockJob.costErrorMessage, balance);
       }
-      return JobCostOk(DevMockJob.jobCost, fixtureBalance: balance);
+      return JobCostOk(DevMockJob.jobCostMinions, fixtureBalance: balance);
     }
 
     final minions = await geniusApi.requestGeniusSDKCostAsync(jobJson: jobJson);
@@ -161,7 +161,10 @@ class JobSubmission {
     return JobCostOk(minions);
   }
 
-  Future<GasEstimateResult> estimateGas(JobFacts facts, int jobCost) async {
+  Future<GasEstimateResult> estimateGas(
+    JobFacts facts,
+    int jobCostMinions,
+  ) async {
     // The fixture skips every precondition, as the dev pricing path always did.
     if (devScenario != null) {
       return const GasEstimateOk(DevMockJob.jobGasCost);
@@ -183,7 +186,7 @@ class JobSubmission {
       contractAddress: gnusAddress,
       rpcUrl: rpcUrl,
       address: walletAddress,
-      amountToBurn: "$jobCost",
+      amountToBurn: minionsToGnus(BigInt.from(jobCostMinions)),
       destinationChainId: _bridgeDestinationChainId,
     );
 
@@ -202,7 +205,7 @@ class JobSubmission {
   /// [expectedNode], Process runs only as that account.
   Future<JobSubmitResult> submit(
     JobFacts facts, {
-    required int jobCost,
+    required int jobCostMinions,
     required Map<String, dynamic> jobJson,
     Future<void> Function(String burnHash)? onBurned,
     Future<void> Function(String txHash)? beforeBroadcast,
@@ -215,7 +218,7 @@ class JobSubmission {
     try {
       return await _submit(
         facts,
-        jobCost: jobCost,
+        jobCostMinions: jobCostMinions,
         jobJson: jobJson,
         onBurned: onBurned,
         beforeBroadcast: beforeBroadcast,
@@ -228,7 +231,7 @@ class JobSubmission {
 
   Future<JobSubmitResult> _submit(
     JobFacts facts, {
-    required int jobCost,
+    required int jobCostMinions,
     required Map<String, dynamic> jobJson,
     Future<void> Function(String burnHash)? onBurned,
     Future<void> Function(String txHash)? beforeBroadcast,
@@ -250,7 +253,7 @@ class JobSubmission {
         rpcUrl == null ||
         walletAddress == null ||
         gnusAddress == null ||
-        jobCost == 0 ||
+        jobCostMinions == 0 ||
         jobJson.isEmpty) {
       return const JobMissingData();
     }
@@ -260,7 +263,7 @@ class JobSubmission {
       contractAddress: gnusAddress,
       rpcUrl: rpcUrl,
       address: walletAddress,
-      amountToBurn: jobCost.toString(),
+      amountToBurn: minionsToGnus(BigInt.from(jobCostMinions)),
       destinationChainId: _bridgeDestinationChainId,
       sgnsAccount: expectedNode,
       beforeBroadcast: beforeBroadcast,

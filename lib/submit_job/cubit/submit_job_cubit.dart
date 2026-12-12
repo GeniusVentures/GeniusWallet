@@ -74,7 +74,13 @@ class SubmitJobCubit extends Cubit<SubmitJobState> {
     // native node running) would leave the fixture's 42.42 Gwei on screen
     // under a real error - this is what makes Clear honest.
     if (!isClosed) {
-      emit(state.copyWith(jobCost: 0, jobGasCost: '0.00 Gwei', costError: ''));
+      emit(
+        state.copyWith(
+          jobCostMinions: 0,
+          jobGasCost: '0.00 Gwei',
+          costError: '',
+        ),
+      );
     }
 
     // Re-runs the real balance (or the fixture's, if a different scenario is
@@ -82,9 +88,9 @@ class SubmitJobCubit extends Cubit<SubmitJobState> {
     // Clear.
     await fetchGnusBalance();
 
-    final jobCost = await _resolveJobCost(state.uploadedJson);
+    final jobCostMinions = await _resolveJobCost(state.uploadedJson);
     if (!isClosed) {
-      emit(state.copyWith(jobCost: jobCost));
+      emit(state.copyWith(jobCostMinions: jobCostMinions));
     }
   }
 
@@ -169,14 +175,14 @@ class SubmitJobCubit extends Cubit<SubmitJobState> {
         final content = await file.readAsString();
         final jsonData = jsonDecode(content);
 
-        final jobCost = await _resolveJobCost(jsonData);
+        final jobCostMinions = await _resolveJobCost(jsonData);
 
         if (!isClosed) {
           emit(
             state.copyWith(
               uploadedFileName: result.files.single.name,
               uploadedJson: jsonData,
-              jobCost: jobCost,
+              jobCostMinions: jobCostMinions,
             ),
           );
         }
@@ -217,7 +223,7 @@ class SubmitJobCubit extends Cubit<SubmitJobState> {
   // a `jsonData != null` check whose current meaning depends on that.
   Future<int> _resolveJobCost(dynamic jsonData) async {
     final costResult = await jobSubmission.cost(jsonEncode(jsonData));
-    final int jobCost = switch (costResult) {
+    final int jobCostMinions = switch (costResult) {
       JobCostOk(:final minions) => minions,
       JobCostFailed() => 0,
     };
@@ -247,7 +253,7 @@ class SubmitJobCubit extends Cubit<SubmitJobState> {
           // after a pick re-prices through the constructor's listener.
           final gasResult = await jobSubmission.estimateGas(
             _jobFacts(),
-            jobCost,
+            jobCostMinions,
           );
           if (gasResult case GasEstimateOk(:final gas)) {
             if (!isClosed) {
@@ -258,9 +264,9 @@ class SubmitJobCubit extends Cubit<SubmitJobState> {
           }
         } else if (jsonData != null &&
             state.gnusTokenDetails.address != null &&
-            jobCost != 0) {
+            jobCostMinions != 0) {
           // Get gas cost associated with uploaded job
-          await getBridgeOutGasCost(jobCost);
+          await getBridgeOutGasCost(jobCostMinions);
         } else {
           // Do not call getBridgeOutGasCost with a zero cost - a pointless
           // RPC round trip against an amount of nothing.
@@ -268,11 +274,11 @@ class SubmitJobCubit extends Cubit<SubmitJobState> {
         }
     }
 
-    return jobCost;
+    return jobCostMinions;
   }
 
-  Future<void> getBridgeOutGasCost(int jobCost) async {
-    final result = await jobSubmission.estimateGas(_jobFacts(), jobCost);
+  Future<void> getBridgeOutGasCost(int jobCostMinions) async {
+    final result = await jobSubmission.estimateGas(_jobFacts(), jobCostMinions);
 
     switch (result) {
       case GasEstimateMissingData():
@@ -324,13 +330,13 @@ class SubmitJobCubit extends Cubit<SubmitJobState> {
     // balance-refetch decision.
     final isDev = jobSubmission.devScenario != null;
     final facts = _jobFacts();
-    final jobCost = state.jobCost;
+    final jobCostMinions = state.jobCostMinions;
     final uploadedJson = state.uploadedJson;
     final expectedNode = geniusApi.getSelectedAccountAddress();
 
     final result = await jobSubmission.submit(
       facts,
-      jobCost: jobCost,
+      jobCostMinions: jobCostMinions,
       jobJson: uploadedJson,
       expectedNode: expectedNode,
     );
@@ -442,7 +448,7 @@ class SubmitJobCubit extends Cubit<SubmitJobState> {
     if (!isClosed) {
       emit(
         state.copyWith(
-          jobCost: 0,
+          jobCostMinions: 0,
           uploadedJson: {},
           uploadedFileName: '',
           jobGasCost: '',

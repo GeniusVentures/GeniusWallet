@@ -60,7 +60,7 @@ Future<bool> devGnusPreview(WalletDetailsState details) {
   final network = details.selectedNetwork;
   return showGnusSpendConfirm(
     origin: kDevGnusOrigin,
-    cost: gnusCostBaseUnits(DevMockJob.jobCost) ?? '0',
+    cost: gnusCostBaseUnits(DevMockJob.jobCostMinions) ?? '0',
     gas: {
       'gasPriceGwei': '1.00',
       'symbol': (network?.nativeSymbol ?? network?.symbol ?? 'POL')
