@@ -1264,6 +1264,7 @@ class GnusRpcHandler {
     // intent is never removed: a send with no answer may still have burned.
     String? signedHash;
     var hashWritten = false;
+    GnusRpcError? unsentStop;
     final result = await _jobs.submit(
       facts,
       jobCostMinions: minions,
@@ -1277,6 +1278,16 @@ class GnusRpcHandler {
         signedHash = hash;
         await _store.putIntent(intent.withBurn(hash));
         hashWritten = true;
+        // The hash write itself can straddle a revoke or the request
+        // deadline. Nothing is on chain yet, so stopping here keeps the key
+        // retryable.
+        final GnusRpcError? stop = !_connections.isConnected(origin)
+            ? _unauthorized
+            : _deadlineError(scope);
+        if (stop != null) {
+          unsentStop = stop;
+          throw stop;
+        }
       },
       onBurned: (burnHash) => _record(
         slot,
@@ -1301,6 +1312,13 @@ class GnusRpcHandler {
           GnusJobStatus.bridgedNotProcessed,
         );
       case JobBridgeFailed(:final reverted):
+        final stopped = unsentStop;
+        if (stopped != null) {
+          // Cancelled after the hash write but before the send: nothing
+          // burned, so the key may be retried with its original error.
+          await _dropIntent(origin.value, idempotencyKey);
+          throw stopped;
+        }
         final signed = signedHash;
         // A reverted burn is settled on chain, so the key may be retried.
         if (signed == null || reverted) {
@@ -1341,6 +1359,17 @@ class GnusRpcHandler {
         'Request expired',
         data: {'reason': GnusRpcReason.requestExpired},
       );
+    }
+  }
+
+  /// [_requireTimeToBurn] as a value: null when the caller can still be
+  /// answered, the request_expired error when it cannot.
+  GnusRpcError? _deadlineError(_CallScope scope) {
+    try {
+      _requireTimeToBurn(scope);
+      return null;
+    } on GnusRpcError catch (e) {
+      return e;
     }
   }
 

@@ -194,6 +194,27 @@ void main() {
       expect(reply!['result'], isNotNull);
       expect(h.api.count('burn'), 1);
     });
+
+    test('a deadline that passes during the intent write is request_expired '
+        'and spends nothing', () async {
+      final h = await harness();
+      h.store.onIntentWrite = (intent) async {
+        if (intent.burnTxHash == null) {
+          h.clock = h.clock.add(const Duration(minutes: 15));
+        }
+      };
+
+      await call(h.build(), const Duration(minutes: 15));
+
+      expect(_error(reply!)['code'], GnusRpcCode.userRejected);
+      expect(_error(reply!)['data'], {'reason': GnusRpcReason.requestExpired});
+      expect(h.api.broadcasts, 0);
+      expect(h.store.intentFor(_origin.value, 'key-1'), isNull);
+
+      final retry = await viaJson(h.build(), _origin, _submit, _params());
+      expect(retry['result'], isNotNull);
+      expect(h.api.broadcasts, 1);
+    });
   });
 
   test('the default confirm rejects and nothing burns', () async {
@@ -600,6 +621,29 @@ void main() {
       expect(h.api.broadcasts, 0);
       expect(h.store.intentFor(_origin.value, 'key-1'), isNotNull);
     });
+
+    test(
+      'a revoke during the hash write stops the send and frees the key',
+      () async {
+        final h = await harness();
+        h.store.onIntentWrite = (intent) async {
+          if (intent.burnTxHash != null) {
+            h.store.onIntentWrite = null;
+            await h.connections.revoke(_origin);
+          }
+        };
+
+        final reply = await viaJson(h.build(), _origin, _submit, _params());
+
+        expect(_error(reply)['code'], GnusRpcCode.unauthorized);
+        expect(h.api.broadcasts, 0);
+        expect(h.store.intentFor(_origin.value, 'key-1'), isNull);
+
+        final retry = await viaJson(h.build(), _origin, _submit, _params());
+        expect(retry['result'], isNotNull);
+        expect(h.api.broadcasts, 1);
+      },
+    );
 
     test('an unanswered intent blocks its key after 24 hours too, and getJob '
         'agrees', () async {
