@@ -66,6 +66,10 @@ class FakeGnusApi implements GeniusApi {
   SgnsNet net = SgnsNet.staging;
   String sgnusBalance = '12.5';
 
+  /// Whether a successful burn credits the SGNUS balance when bridgeOut
+  /// answers, as the five-arg relayer does after the burn confirms.
+  bool relayerCredits = true;
+
   /// The payer's GNUS balance in whole GNUS, and the payer it was last read for.
   double gnusBalance = 5000;
   bool balanceReadable = true;
@@ -167,6 +171,13 @@ class FakeGnusApi implements GeniusApi {
       broadcasts++;
     }
     onBurn?.call();
+    if (relayerCredits && burnResponse.isSuccess && burnResponse.data != null) {
+      final burned = double.tryParse(amountToBurn);
+      final base = double.tryParse(sgnusBalance);
+      if (burned != null && base != null) {
+        sgnusBalance = (base + burned).toString();
+      }
+    }
     return burnResponse;
   }
 
@@ -255,6 +266,10 @@ class FlakyGnusJobStore extends GnusJobStore {
   /// Fails only the write that puts a signed burn's hash onto an intent.
   bool failHashWrites = false;
 
+  /// Runs inside putIntent before the write, for tests that change state
+  /// while the write is in flight.
+  Future<void> Function(GnusSubmitIntent intent)? onIntentWrite;
+
   @override
   Future<void> put(GnusJob job) async {
     if (failWrites) {
@@ -265,6 +280,7 @@ class FlakyGnusJobStore extends GnusJobStore {
 
   @override
   Future<void> putIntent(GnusSubmitIntent intent) async {
+    await onIntentWrite?.call(intent);
     if (failWrites || (failHashWrites && intent.burnTxHash != null)) {
       throw const FileSystemException('disk full');
     }

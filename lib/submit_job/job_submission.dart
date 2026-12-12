@@ -8,6 +8,7 @@ import 'package:genius_api/web3/bridge_out_abi.dart'
     show bridgeCreditFailedMessage, bridgeUnavailableMessage;
 import 'package:genius_wallet/dev/dev_flags.dart';
 import 'package:genius_wallet/dev/dev_mock_job.dart';
+import 'package:genius_wallet/gnus_bridge/gnus_amounts.dart';
 import 'package:genius_wallet/submit_job/cubit/submit_job_state.dart';
 
 /// The wallet, network and GNUS token a job call acts on, read once by the
@@ -118,12 +119,23 @@ final class JobBusy extends JobSubmitResult {
 /// SDK cost and the SDK process calls, and of the dev fixture that stands in
 /// for them. Holds no UI state and never emits; callers own state and copy.
 class JobSubmission {
-  JobSubmission({required this.geniusApi});
+  JobSubmission({required this.geniusApi, this.wait = Future<void>.delayed});
 
   final GeniusApi geniusApi;
 
+  /// The pause the credit wait takes between balance reads. A seam so tests
+  /// do not sleep real seconds; production waits like any timer.
+  final Future<void> Function(Duration delay) wait;
+
   /// The largest job, encoded, that the panel or the gnus handler accepts.
   static const int maxJobBytes = 5 * 1024 * 1024;
+
+  /// How long a submit waits for the relayer's mint before processing anyway.
+  /// On the five-arg chain the credit lands only after the burn confirms, and
+  /// a Process run before it fails for lack of funds.
+  static const creditWaitTotal = Duration(minutes: 1);
+
+  static const creditPollInterval = Duration(seconds: 3);
 
   /// True while any instance's [submit] runs. The panel and the gnus handler
   /// burn from the same wallet, and two burns at once race on the nonce.
@@ -258,6 +270,9 @@ class JobSubmission {
       return const JobMissingData();
     }
 
+    // Before the burn: on the three-arg chain the wallet mints inside
+    // bridgeOut, so a baseline taken now is already covered when it returns.
+    final creditBaseline = _sgnusBalanceBase();
     final resp = await geniusApi.bridgeOut(
       sourceChainId: chainId,
       contractAddress: gnusAddress,
@@ -297,6 +312,8 @@ class JobSubmission {
       }
     }
 
+    await _waitForCredit(creditBaseline, jobCostMinions);
+
     // A throw from the worker isolate must not lose the burn hash, so it
     // becomes the bridged-not-processed outcome. With [expectedNode], a switch
     // during the burn leaves the job waiting, recoverable, never misattributed.
@@ -327,6 +344,41 @@ class JobSubmission {
       return JobBridgedNotProcessed(txHash, processResult);
     }
     return JobDone(txHash);
+  }
+
+  /// The node's SGNUS balance in base units, or null when it cannot be read.
+  /// Never throws: a read that fails only skips the credit wait.
+  BigInt? _sgnusBalanceBase() {
+    try {
+      if (!geniusApi.isSdkInitialized) {
+        return null;
+      }
+      return BigInt.tryParse(
+        sgnusBalanceBaseUnits(geniusApi.getSGNUSBalance()) ?? '',
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Waits until the burned cost has been credited to the node account, or
+  /// [creditWaitTotal] passes, whichever comes first. Fail-open: a balance
+  /// that cannot be read, or a credit that never lands, processes exactly as
+  /// this wait did not exist.
+  Future<void> _waitForCredit(BigInt? baseline, int jobCostMinions) async {
+    final needed = BigInt.tryParse(gnusCostBaseUnits(jobCostMinions) ?? '');
+    if (baseline == null || needed == null || needed <= BigInt.zero) {
+      return;
+    }
+    var waited = Duration.zero;
+    while (waited < creditWaitTotal) {
+      final balance = _sgnusBalanceBase();
+      if (balance != null && balance - baseline >= needed) {
+        return;
+      }
+      await wait(creditPollInterval);
+      waited += creditPollInterval;
+    }
   }
 
   /// Pure mapping of a fixture outcome, split out because the gate cannot

@@ -41,6 +41,31 @@ class _FakeGeniusApi implements GeniusApi {
 
   int costResponse = 10;
   ApiResponse<String> gasResponse = ApiResponse.success('1.00 Gwei');
+  bool sdkInitialized = true;
+
+  @override
+  bool get isSdkInitialized => sdkInitialized;
+
+  /// The node's SGNUS balance in whole GNUS, or null when unreadable. With
+  /// [creditOnRead] set, the balance rises by 0.0001 GNUS on that read.
+  String? sgnusBalance;
+  int creditOnRead = 0;
+  int balanceReads = 0;
+
+  @override
+  String getSGNUSBalance() {
+    balanceReads++;
+    if (sgnusBalance != null &&
+        creditOnRead > 0 &&
+        balanceReads >= creditOnRead) {
+      creditOnRead = 0;
+      sgnusBalance = (double.parse(sgnusBalance!) + 0.0001).toString();
+    }
+    if (sgnusBalance == null) {
+      throw const FileSystemException('unreadable');
+    }
+    return sgnusBalance!;
+  }
 
   final List<_BurnCall> burns = [];
 
@@ -449,6 +474,74 @@ void main() {
       expect(result, isA<JobDone>());
       expect((result as JobDone).txHash, '0xHASH');
       expect(api.processed, hasLength(1));
+    });
+  });
+
+  group('credit wait', () {
+    test('waits for the relayer credit before processing', () async {
+      api.sgnusBalance = '5';
+      api.creditOnRead = 4;
+      final waits = <Duration>[];
+      final owner = JobSubmission(
+        geniusApi: api,
+        wait: (delay) async => waits.add(delay),
+      );
+
+      final result = await owner.submit(
+        _facts,
+        jobCostMinions: 10,
+        jobJson: _job,
+      );
+
+      expect(result, isA<JobDone>());
+      expect(waits, [
+        JobSubmission.creditPollInterval,
+        JobSubmission.creditPollInterval,
+      ]);
+    });
+
+    test(
+      'a credit that never lands processes after the bounded wait',
+      () async {
+        api.sgnusBalance = '5';
+        final waits = <Duration>[];
+        final owner = JobSubmission(
+          geniusApi: api,
+          wait: (delay) async => waits.add(delay),
+        );
+
+        final result = await owner.submit(
+          _facts,
+          jobCostMinions: 10,
+          jobJson: _job,
+        );
+
+        expect(result, isA<JobDone>());
+        expect(
+          waits,
+          hasLength(
+            JobSubmission.creditWaitTotal.inSeconds ~/
+                JobSubmission.creditPollInterval.inSeconds,
+          ),
+        );
+      },
+    );
+
+    test('an unreadable balance processes without waiting', () async {
+      final waits = <Duration>[];
+      final owner = JobSubmission(
+        geniusApi: api,
+        wait: (delay) async => waits.add(delay),
+      );
+
+      final result = await owner.submit(
+        _facts,
+        jobCostMinions: 10,
+        jobJson: _job,
+      );
+
+      expect(result, isA<JobDone>());
+      expect(waits, isEmpty);
     });
   });
 
