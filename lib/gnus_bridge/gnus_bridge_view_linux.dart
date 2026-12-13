@@ -108,7 +108,7 @@ class _GnusBridgeViewLinuxState extends State<GnusBridgeViewLinux> {
     await _controller.setNavigationDelegate(delegate);
     final agent = await _controller.getUserAgent();
     if (agent != null) {
-      await _controller.setUserAgent('$agent$gnusUserAgentSuffix');
+      await _controller.setUserAgent('$agent${await gnusUserAgentSuffix()}');
     }
     await _controller.loadRequest(Uri.parse(widget.url));
     if (mounted) {

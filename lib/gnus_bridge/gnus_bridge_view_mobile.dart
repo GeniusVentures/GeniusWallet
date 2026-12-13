@@ -145,7 +145,7 @@ class _GnusBridgeViewMobileState extends State<GnusBridgeViewMobile> {
     );
     final agent = await _controller.getUserAgent();
     if (agent != null) {
-      await _controller.setUserAgent('$agent$gnusUserAgentSuffix');
+      await _controller.setUserAgent('$agent${await gnusUserAgentSuffix()}');
     }
     final platform = _controller.platform;
     if (platform is AndroidWebViewController) {

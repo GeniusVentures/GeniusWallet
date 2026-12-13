@@ -89,6 +89,9 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    # Read at runtime for the wallet version in the bridge user agent, so
+    # every build carries it with no dart-define anyone must remember.
+    - pubspec.yaml
     - assets/json/networks/
     - assets/json/tokens/
     - assets/images/

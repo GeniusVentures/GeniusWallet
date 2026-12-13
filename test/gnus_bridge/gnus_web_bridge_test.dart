@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -54,6 +55,8 @@ class _Rig {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late GnusHarness h;
   late _Rig rig;
 
@@ -83,8 +86,19 @@ void main() {
     expect((reply['result']! as Map)['version'], kGnusRpcVersion);
   });
 
-  test('the user agent marker names the app and the contract version', () {
-    expect(gnusUserAgentSuffix, matches(RegExp(r'^ GeniusWallet/\S* gnus/1$')));
+  test('the user agent marker carries the pubspec version', () async {
+    final suffix = await gnusUserAgentSuffix();
+
+    // The dashboard detects the wallet by this pattern alone.
+    final match = RegExp(r' GeniusWallet/(\S+) gnus/(\S+)$').firstMatch(suffix);
+    expect(match, isNotNull, reason: suffix);
+    expect(match!.group(2), kGnusRpcVersion);
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    final expected = RegExp(
+      r'^version:[ \t]*(\S+)',
+      multiLine: true,
+    ).firstMatch(pubspec)!.group(1);
+    expect(match.group(1), expected);
   });
 
   test('the shim carries the secret and version only as JSON strings', () {

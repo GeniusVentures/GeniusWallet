@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:genius_api/genius_api.dart' show SgnsNet;
 import 'package:genius_wallet/gnus_bridge/gnus_dashboard_origins.dart';
 import 'package:genius_wallet/gnus_bridge/gnus_origin.dart';
@@ -10,10 +11,19 @@ import 'package:genius_wallet/gnus_bridge/gnus_rpc_contract.dart';
 import 'package:genius_wallet/gnus_bridge/gnus_rpc_handler.dart';
 
 /// Appended to a bridge view's default user agent, so a page knows it is in
-/// the wallet before `window.gnus` arrives.
-const String gnusUserAgentSuffix =
-    ' GeniusWallet/${String.fromEnvironment('FLUTTER_BUILD_NAME')} '
-    'gnus/$kGnusRpcVersion';
+/// the wallet before `window.gnus` arrives. The version comes from the
+/// bundled pubspec.yaml: no build step defines it as a dart-define.
+Future<String> gnusUserAgentSuffix() async {
+  final pubspec = await rootBundle.loadString('pubspec.yaml');
+  final match = RegExp(
+    r'^version:[ \t]*(\S+)',
+    multiLine: true,
+  ).firstMatch(pubspec);
+  if (match == null) {
+    throw StateError('pubspec.yaml carries no version');
+  }
+  return ' GeniusWallet/${match.group(1)} gnus/$kGnusRpcVersion';
+}
 
 const int _maxRequestIdLength = 64;
 

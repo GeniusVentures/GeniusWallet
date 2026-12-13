@@ -93,7 +93,7 @@ class _GnusBridgeViewWindowsState extends State<GnusBridgeViewWindows> {
     ]);
     final agent = await _controller.getUserAgent();
     if (agent != null) {
-      await _controller.setUserAgent('$agent$gnusUserAgentSuffix');
+      await _controller.setUserAgent('$agent${await gnusUserAgentSuffix()}');
     }
     _subs
       ..add(_controller.url.listen((url) => _topUrl = url))
