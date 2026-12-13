@@ -27,11 +27,19 @@ Map<String, Object?> _jobParams() => {
   'idempotencyKey': 'k',
 };
 
+/// The base fake has no task-id member, as an older SDK; this one answers it.
+class FakeGnusApiWithTasks extends FakeGnusApi {
+  List<String>? taskIds;
+
+  @override
+  List<String>? getMyTaskIds({int limit = 50, int offset = 0}) => taskIds;
+}
+
 void main() {
   final harnesses = <GnusHarness>[];
 
-  Future<GnusHarness> harness() async {
-    final h = await GnusHarness.create();
+  Future<GnusHarness> harness({FakeGnusApi? api}) async {
+    final h = await GnusHarness.create(api: api);
     harnesses.add(h);
     return h;
   }
@@ -355,6 +363,22 @@ void main() {
         }
       },
     );
+
+    test('a reported task count is a base-units string, not an int', () async {
+      final h = await harness(
+        api: FakeGnusApiWithTasks()..taskIds = ['a', 'b', 'c'],
+      );
+
+      final reply = await viaJson(
+        h.build(),
+        _origin,
+        GnusRpcMethod.getEarnings,
+        null,
+      );
+
+      final status = _result(reply)['processing']! as Map;
+      expect(status['jobsProcessed'], '3');
+    });
 
     test('includeChildren is accepted and ignored', () async {
       final replies = <Map<String, Object?>>[];

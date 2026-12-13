@@ -947,9 +947,9 @@ class GnusRpcHandler {
     return payload;
   }
 
-  /// The node's balance and processing flag. `jobsProcessed` and `earned.*`
-  /// are null until the SDK reports them, never 0. `includeChildren` is
-  /// accepted and ignored.
+  /// The node's balance and processing flag, amounts as base-unit strings.
+  /// `jobsProcessed` and `earned.*` are null until the SDK reports them,
+  /// never 0. `includeChildren` is accepted and ignored.
   // ponytail: isProcessing is false both when idle and while the processing
   // feed has never ticked or is unavailable. Upgrade path: expose
   // processingFeedStatus as a field once the contract has a place for it.
@@ -974,12 +974,12 @@ class GnusRpcHandler {
     }
     // SDK-JOBID: the task ids the account holds give a real processed count.
     // null keeps the contract null when the bundled SDK predates the call.
-    int? jobsProcessed;
+    String? jobsProcessed;
     try {
       // Test fakes and older SDK builds surface a missing member as a
       // NoSuchMethodError (an Error, not an Exception) — both mean
       // "unavailable", and the contract stays null rather than inventing data.
-      jobsProcessed = _geniusApi.getMyTaskIds(limit: 200)?.length;
+      jobsProcessed = _geniusApi.getMyTaskIds(limit: 200)?.length.toString();
     } on Object {
       jobsProcessed = null;
     }
