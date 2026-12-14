@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
+import 'package:genius_wallet/reown/wallet_connect_link.dart';
 import 'package:go_router/go_router.dart';
 
 class DeepLinkService {
@@ -18,12 +19,20 @@ class DeepLinkService {
   void startListening(GlobalKey<NavigatorState> navigatorKey) {
     _sub = _appLinks.uriLinkStream.listen((Uri? uri) {
       if (uri != null) {
-        _handleUri(uri, navigatorKey);
+        handleUri(uri, navigatorKey);
       }
     }, onError: (_) {});
   }
 
-  void _handleUri(Uri uri, GlobalKey<NavigatorState> navigatorKey) {
+  @visibleForTesting
+  void handleUri(Uri uri, GlobalKey<NavigatorState> navigatorKey) {
+    // A wc link carries a symKey, so it is kept in memory for the pairing
+    // host instead of being handed to the router as a path.
+    if (isWalletConnectLink(uri)) {
+      offerPairingLink(uri);
+      return;
+    }
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final context = navigatorKey.currentContext;
       if (context != null) {
