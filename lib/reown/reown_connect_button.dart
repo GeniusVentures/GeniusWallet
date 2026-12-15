@@ -1,6 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
+import 'package:genius_wallet/components/buttons/gw_button.dart';
+import 'package:genius_wallet/components/overlay/mobile_header.dart'
+    show kHeaderControlSize;
+import 'package:genius_wallet/components/overlays/gw_dialog.dart';
 import 'package:genius_wallet/components/toast/toast_manager.dart';
 import 'package:genius_wallet/reown/pair_dapp_drawer.dart';
 import 'package:genius_wallet/reown/wallet_connect_controller.dart';
@@ -12,12 +14,6 @@ import 'package:genius_wallet/theme/gw_context_extension.dart';
 import 'package:genius_wallet/theme/nav_chip_style.dart';
 import 'package:genius_wallet/utils/breakpoints.dart';
 import 'package:reown_walletkit/reown_walletkit.dart';
-
-final List<String> supportedMethods = [
-  'eth_sendTransaction', // For sending, approvals, swaps
-  'personal_sign', // For signing messages (login, etc.)
-  'eth_signTypedData', // For EIP-712 signatures (used in advanced DApps)
-];
 
 /// The navbar's connect control. The WalletKit session is not this button's:
 /// [WalletConnectController] owns it, so a session started anywhere (a
@@ -34,17 +30,7 @@ class _ReownConnectButtonState extends State<ReownConnectButton> {
 
   bool _isConnecting = false;
   bool _isDisconnecting = false;
-  bool _didManualPair = false;
   bool _hasError = false;
-  bool _timedOut = false;
-
-  bool get _isDesktopOrIot {
-    try {
-      return Platform.isWindows || Platform.isLinux || Platform.isMacOS;
-    } catch (_) {
-      return false;
-    }
-  }
 
   @override
   void initState() {
@@ -69,7 +55,6 @@ class _ReownConnectButtonState extends State<ReownConnectButton> {
       if (_controller.session != null) {
         _isConnecting = false;
         _hasError = false;
-        _timedOut = false;
       }
     });
   }
@@ -82,8 +67,6 @@ class _ReownConnectButtonState extends State<ReownConnectButton> {
     setState(() {
       _isConnecting = true;
       _hasError = false;
-      _timedOut = false;
-      _didManualPair = false;
     });
 
     if (!await _controller.ensureStarted()) {
@@ -107,14 +90,9 @@ class _ReownConnectButtonState extends State<ReownConnectButton> {
     }
 
     try {
-      final CreateResponse pairingInfo = await _controller
-          .walletKit
-          .core
-          .pairing
-          .create();
-      // The pairing URI carries a symKey — it goes to the QR and the manual
-      // copy field, never to the console.
-      final wcUri = pairingInfo.uri.toString();
+      // Started, not awaited: the sheet opens at once and the QR view waits
+      // for it. The URI carries a symKey, so it never reaches the console.
+      final wcUri = _createPairingUri();
 
       if (!mounted) {
         return;
@@ -123,14 +101,8 @@ class _ReownConnectButtonState extends State<ReownConnectButton> {
       await PairDappDrawer.show(
         context: context,
         wcUri: wcUri,
-        startWithPaste: _isDesktopOrIot,
-        onPair: (uri) async {
-          final paired = await _tryPair(uri);
-          if (paired) {
-            _didManualPair = true;
-          }
-          return paired;
-        },
+        startWithPaste: true,
+        onPair: _tryPair,
       );
 
       if (!mounted) {
@@ -142,29 +114,6 @@ class _ReownConnectButtonState extends State<ReownConnectButton> {
           _isConnecting = false;
         });
       }
-
-      Future.delayed(const Duration(seconds: 15), () {
-        if (_isConnecting && _controller.session == null && mounted) {
-          setState(() {
-            _isConnecting = false;
-            _hasError = true;
-            _timedOut = true;
-          });
-          debugPrint('⏱ Timeout hit – no session received.');
-          if (context.mounted) {
-            showToast(
-              context,
-              "Wallet connection failed. Please try again.",
-              type: ToastType.error,
-            );
-          }
-        }
-      });
-
-      // Call pairing to start the process
-      if (!_didManualPair) {
-        await _tryPair(Uri.parse(wcUri));
-      }
     } catch (e) {
       setState(() {
         _isConnecting = false;
@@ -173,6 +122,21 @@ class _ReownConnectButtonState extends State<ReownConnectButton> {
       // walletKit.pair and Uri.parse can quote the link in their exception,
       // and the link carries a symKey -- log the type only.
       debugPrint('❌ Connection failed: ${e.runtimeType}');
+    }
+  }
+
+  /// Null when the relay round trip fails; the failure is logged by type only.
+  Future<String?> _createPairingUri() async {
+    try {
+      final CreateResponse pairingInfo = await _controller
+          .walletKit
+          .core
+          .pairing
+          .create();
+      return pairingInfo.uri.toString();
+    } catch (e) {
+      debugPrint('❌ Pairing create failed: ${e.runtimeType}');
+      return null;
     }
   }
 
@@ -200,6 +164,35 @@ class _ReownConnectButtonState extends State<ReownConnectButton> {
     }
   }
 
+  Future<void> _confirmDisconnect() async {
+    final name = _peerName;
+    final confirmed = await GWDialog.show<bool>(
+      context: context,
+      title: name == null ? 'Disconnect?' : 'Disconnect $name?',
+      message: 'It will need to be connected again to use this wallet.',
+      actions: [
+        GWDialogAction(
+          label: 'Cancel',
+          onPressed: () =>
+              Navigator.of(context, rootNavigator: true).pop(false),
+        ),
+        GWDialogAction(
+          label: 'Disconnect',
+          variant: GWButtonVariant.destructive,
+          onPressed: () => Navigator.of(context, rootNavigator: true).pop(true),
+        ),
+      ],
+    );
+    if (confirmed == true) {
+      await _disconnect();
+    }
+  }
+
+  String? get _peerName {
+    final name = _controller.session?.peer.metadata.name.trim();
+    return name == null || name.isEmpty ? null : name;
+  }
+
   @override
   Widget build(BuildContext context) {
     // Appearance-aware read IS needed here: light's surfaceElevated is pure
@@ -222,12 +215,8 @@ class _ReownConnectButtonState extends State<ReownConnectButton> {
       text = 'Disconnect';
     } else if (_isConnecting) {
       icon = Icons.sync;
-      stateColor = context.gw.statusWarning;
+      stateColor = context.gw.statusWarningText;
       text = 'Connecting';
-    } else if (_timedOut) {
-      icon = Icons.timer_off;
-      stateColor = context.gw.statusWarning;
-      text = 'Timed Out';
     } else if (_hasError) {
       icon = Icons.error_outline;
       stateColor = context.gw.statusErrorText;
@@ -253,28 +242,54 @@ class _ReownConnectButtonState extends State<ReownConnectButton> {
     // a status a brand gradient cannot express. That keeps the brand accent in
     // the bar without adding a surface to a side we just cleared of its CTA.
     final gw = Theme.of(context).extension<GWColors>() ?? GWColors.dark();
-    final bool isIdle =
-        !isConnected && !_isConnecting && !_timedOut && !_hasError;
-    final iconColor = stateColor;
+    final bool isIdle = !isConnected && !_isConnecting && !_hasError;
     final textColor = stateColor;
 
-    final btn = TextButton(
+    void onPressed() {
+      if (_isConnecting || _isDisconnecting) {
+        return;
+      }
+
+      if (isConnected) {
+        if (isMobile) {
+          _confirmDisconnect();
+        } else {
+          _disconnect();
+        }
+      } else {
+        _connect();
+      }
+    }
+
+    // Phones: the state's own glyph in a header-sized box; connected is a
+    // success-coloured link, not the desktop's red disconnect action. The
+    // tooltip is also the control's semantic label.
+    if (isMobile) {
+      return IconButton(
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(
+          width: kHeaderControlSize,
+          height: kHeaderControlSize,
+        ),
+        style: IconButton.styleFrom(
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        icon: Icon(isConnected ? Icons.link : icon, size: 24),
+        color: isConnected ? context.gw.statusSuccessText : stateColor,
+        tooltip: isConnected
+            ? (_peerName == null ? 'Connected' : 'Connected to $_peerName')
+            : text,
+        onPressed: onPressed,
+      );
+    }
+
+    return TextButton(
       style: navContextChipStyle(context).copyWith(
         overlayColor: WidgetStatePropertyAll(
           stateColor.withValues(alpha: 0.16),
         ),
       ),
-      onPressed: () {
-        if (_isConnecting || _isDisconnecting) {
-          return;
-        }
-
-        if (isConnected) {
-          _disconnect();
-        } else {
-          _connect();
-        }
-      },
+      onPressed: onPressed,
       child: Row(
         spacing: GeniusWalletConsts.space4,
         children: [
@@ -285,46 +300,43 @@ class _ReownConnectButtonState extends State<ReownConnectButton> {
             AnimatedRotation(
               duration: const Duration(milliseconds: 600),
               turns: 1,
-              child: Icon(icon, color: iconColor, size: 16),
+              child: Icon(icon, color: stateColor, size: 16),
             )
           else
             _StateDot(color: isIdle ? null : stateColor, gw: gw),
-          if (!isMobile)
-            // Idle gets the gradient; the status branches get their flat
-            // colour. ShaderMask paints the child's alpha with the shader, so
-            // the Text colour below only has to be non-transparent.
-            if (isIdle)
-              ShaderMask(
-                shaderCallback: (bounds) => GeniusWalletGradient.brandCtaText(
-                  gw.surfaceMenu,
-                ).createShader(bounds),
-                blendMode: BlendMode.srcIn,
-                // Fixed white regardless of appearance: BlendMode.srcIn
-                // recolors every opaque pixel with the shader above, using
-                // only this text's alpha channel -- the RGB value never
-                // reaches the screen (same pattern as GWButton's
-                // gradientOutline pre-mask placeholder).
-                child: Text(
-                  'Connect',
-                  style: GeniusWalletTypography.labelMd.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                  ),
-                ),
-              )
-            else
-              Text(
-                text,
+          // Idle gets the gradient; the status branches get their flat
+          // colour. ShaderMask paints the child's alpha with the shader, so
+          // the Text colour below only has to be non-transparent.
+          if (isIdle)
+            ShaderMask(
+              shaderCallback: (bounds) => GeniusWalletGradient.brandCtaText(
+                gw.surfaceMenu,
+              ).createShader(bounds),
+              blendMode: BlendMode.srcIn,
+              // Fixed white regardless of appearance: BlendMode.srcIn
+              // recolors every opaque pixel with the shader above, using
+              // only this text's alpha channel -- the RGB value never
+              // reaches the screen (same pattern as GWButton's
+              // gradientOutline pre-mask placeholder).
+              child: Text(
+                'Connect',
                 style: GeniusWalletTypography.labelMd.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: textColor,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
                 ),
               ),
+            )
+          else
+            Text(
+              text,
+              style: GeniusWalletTypography.labelMd.copyWith(
+                fontWeight: FontWeight.w600,
+                color: textColor,
+              ),
+            ),
         ],
       ),
     );
-
-    return isMobile ? Tooltip(message: text, child: btn) : btn;
   }
 }
 

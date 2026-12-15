@@ -24,11 +24,16 @@ import 'package:genius_wallet/dashboard/bridge/bridge_gate_cubit.dart';
 import 'package:genius_wallet/dashboard/transactions/cubit/sgnus_transactions_cubit.dart';
 import 'package:genius_wallet/dashboard/transactions/cubit/transactions_cubit.dart';
 import 'package:genius_wallet/dev/dev_tools_host.dart';
+import 'package:genius_wallet/gnus_bridge/gnus_connection_store.dart';
+import 'package:genius_wallet/gnus_bridge/gnus_job_store.dart';
+import 'package:genius_wallet/gnus_bridge/gnus_rpc_handler.dart';
+import 'package:genius_wallet/gnus_consent/gnus_prompts.dart';
 import 'package:genius_wallet/hive/init.dart';
 import 'package:genius_wallet/navigation/router.dart';
 import 'package:genius_wallet/network/connectivity_fallback.dart';
 import 'package:genius_wallet/providers/network_provider.dart';
 import 'package:genius_wallet/providers/network_tokens_provider.dart';
+import 'package:genius_wallet/services/coins_service.dart';
 import 'package:genius_wallet/settings/developer_mode.dart';
 import 'package:genius_wallet/test/dev_overrides.dart';
 import 'package:genius_wallet/theme/genius_wallet_consts.dart';
@@ -327,6 +332,7 @@ class MyWindowListener extends WindowListener {
       }
     }
 
+    await geniusApi.waitForJobCall();
     final result = geniusApi.shutdownSDK();
     debugPrint("Window closed. GeniusApi shutdown: $result");
 
@@ -528,6 +534,30 @@ class MyApp extends StatelessWidget {
               walletDetails: context.read<WalletDetailsCubit>(),
               childOperations: context.read<ChildOperationsCubit>(),
             ),
+          ),
+          RepositoryProvider<GnusConnectionStore>(
+            create: (context) => GnusConnectionStore.app(),
+          ),
+          // Read by the shell-level WalletConnectHost, which answers gnus_*
+          // session requests through it.
+          RepositoryProvider<GnusRpcHandler>(
+            create: (context) => GnusRpcHandler(
+              geniusApi: context.read<GeniusApi>(),
+              readAppState: () => context.read<AppBloc>().state,
+              appStates: context.read<AppBloc>().stream,
+              walletDetails: context.read<WalletDetailsCubit>(),
+              coinService: CoinService(),
+              resolveGate: context.read<BridgeGateCubit>().resolveNow,
+              store: GnusJobStore.app(),
+              connections: context.read<GnusConnectionStore>(),
+              connect: showGnusConnectPrompt,
+              confirm: showGnusSpendConfirm,
+              readRegistrations: context
+                  .read<ChildOperationsCubit>()
+                  .ownRegistrations,
+              registrationChanges: context.read<ChildOperationsCubit>().stream,
+            ),
+            dispose: (handler) => handler.dispose(),
           ),
         ],
         child: ValueListenableBuilder<GWAppearanceMode>(

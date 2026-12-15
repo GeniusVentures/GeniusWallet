@@ -7,6 +7,8 @@ analyzer:
     - lib/**/*.freezed.dart
     - banxa
     - squidrouter
+    # Vendored pub.dev code, patched only per third_party/webview_windows/UPSTREAM.
+    - third_party/webview_windows/lib
     # NOTE: excludes for packages/genius_api live in that package's own
     # analysis_options.yaml. The analyzer resolves the *nearest* options file to
     # each source file, so an entry here never applied to it — which is why the
