@@ -893,7 +893,7 @@ jobs:
         if: ${{ runner.os == 'macOS' && (github.ref_name == 'main' || github.ref_name == 'develop' || env.IS_TAG == 'true') }}
         run: |
           set -euo pipefail
-          brew install getsentry/tools/sentry-cli
+          brew install getsentry/tools/sentry
         shell: bash
 
       - name: Install Sentry CLI (Windows)
@@ -1431,6 +1431,8 @@ jobs:
         shell: bash
 
       - name: Create release of GeniusWallet
+        env:
+          GH_TOKEN: ${{ github.token }}
         working-directory: ${{github.workspace}}
         if: github.ref_name == 'main' || github.ref_name == 'develop' || env.IS_TAG == 'true'
         shell: bash
@@ -1482,6 +1484,8 @@ jobs:
             $( [ "$IS_TAG_RELEASE" = "true" ] && echo "--draft" || echo "--prerelease" )
 
       - name: Upload file
+        env:
+          GH_TOKEN: ${{ github.token }}
         if: github.ref_name == 'main' || github.ref_name == 'develop' || env.IS_TAG == 'true'
         working-directory: ${{github.workspace}}
         run: |
