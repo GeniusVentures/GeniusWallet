@@ -893,7 +893,7 @@ jobs:
         if: ${{ runner.os == 'macOS' && (github.ref_name == 'main' || github.ref_name == 'develop' || env.IS_TAG == 'true') }}
         run: |
           set -euo pipefail
-          brew install getsentry/tools/sentry-cli
+          brew install getsentry/tools/sentry
         shell: bash
 
       - name: Install Sentry CLI (Windows)
@@ -1431,6 +1431,8 @@ jobs:
         shell: bash
 
       - name: Create release of GeniusWallet
+        env:
+          GH_TOKEN: ${{ github.token }}
         working-directory: ${{github.workspace}}
         if: github.ref_name == 'main' || github.ref_name == 'develop' || env.IS_TAG == 'true'
         shell: bash
@@ -1482,6 +1484,8 @@ jobs:
             $( [ "$IS_TAG_RELEASE" = "true" ] && echo "--draft" || echo "--prerelease" )
 
       - name: Upload file
+        env:
+          GH_TOKEN: ${{ github.token }}
         if: github.ref_name == 'main' || github.ref_name == 'develop' || env.IS_TAG == 'true'
         working-directory: ${{github.workspace}}
         run: |
@@ -1534,6 +1538,15 @@ jobs:
           fi
         shell: bash
 
+      # The container runs as root on a shared self-hosted host; hand its files back
+      # to the runner user so the next job on that host can clean its workspace.
+      - name: Return workspace ownership to the runner user (containers)
+        if: ${{ always() && matrix.container != '' }}
+        run: |
+          OWNER="$(stat -c '%u:%g' /__w)"
+          chown -R "$OWNER" /__w/GeniusWallet /__t/flutter 2>/dev/null || true
+        shell: bash
+
   # ---------------------------------------------------------------------------
   # quality -- Phase 22 plan 08. Runs on the self-hosted sg-ubuntu-linux runner
   # (pinned, no GitHub-hosted fallback) with no native toolchain,
@@ -1553,6 +1566,10 @@ jobs:
       - name: Clean stale Flutter toolcache (self-hosted Linux)
         if: ${{ runner.os == 'Linux' && runner.environment == 'self-hosted' }}
         run: |
+          # A container job on this host can leave root-owned files behind; reclaim
+          # them before checkout tries to clean the workspace.
+          sudo chown -R "$(id -u):$(id -g)" "$(dirname "$GITHUB_WORKSPACE")" || true
+
           TOOLCACHE_ROOT="${RUNNER_TOOL_CACHE:-${ACTIONS_RUNNER_TOOL_CACHE:-/__w/_tool}}/flutter"
           echo "Checking Flutter toolcache at: $TOOLCACHE_ROOT"
 
