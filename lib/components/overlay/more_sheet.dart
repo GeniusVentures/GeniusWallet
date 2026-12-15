@@ -3,6 +3,7 @@ import 'package:genius_wallet/account/account_drawer.dart';
 import 'package:genius_wallet/components/cards/gw_select_row.dart';
 import 'package:genius_wallet/components/overlay/nav_destinations.dart';
 import 'package:genius_wallet/components/overlays/gw_bottom_sheet.dart';
+import 'package:genius_wallet/reown/wallet_connect_controller.dart';
 import 'package:genius_wallet/theme/gw_colors.dart';
 import 'package:go_router/go_router.dart';
 
@@ -43,33 +44,55 @@ class MoreSheetBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final gw = Theme.of(context).extension<GWColors>() ?? GWColors.dark();
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ...moreDestinations.map(
-          (d) => GWSelectRow(
-            leading: Icon(d.icon, size: 21, color: gw.textPrimary80),
-            title: d.label,
-            onTap: () {
-              Navigator.of(context).pop();
-              context.go(d.path);
-            },
-          ),
-        ),
-        GWSelectRow(
-          leading: Icon(
-            Icons.account_balance_wallet_outlined,
-            size: 21,
-            color: gw.textPrimary80,
-          ),
-          title: 'Accounts',
-          subtitle: 'Earning accounts and your wallets',
-          onTap: () {
-            Navigator.of(context).pop();
-            AccountDrawer.show(context);
-          },
-        ),
-      ],
+    return ListenableBuilder(
+      // The phone has no connect button, so this row is the only WalletConnect
+      // control it has; it must follow the session wherever that started.
+      listenable: WalletConnectController.instance,
+      builder: (context, _) {
+        final session = WalletConnectController.instance.session;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ...moreDestinations.map(
+              (d) => GWSelectRow(
+                leading: Icon(d.icon, size: 21, color: gw.textPrimary80),
+                title: d.label,
+                onTap: () {
+                  Navigator.of(context).pop();
+                  context.go(d.path);
+                },
+              ),
+            ),
+            GWSelectRow(
+              leading: Icon(
+                Icons.account_balance_wallet_outlined,
+                size: 21,
+                color: gw.textPrimary80,
+              ),
+              title: 'Accounts',
+              subtitle: 'Earning accounts and your wallets',
+              onTap: () {
+                Navigator.of(context).pop();
+                AccountDrawer.show(context);
+              },
+            ),
+            if (session != null)
+              GWSelectRow(
+                leading: Icon(
+                  Icons.link_off,
+                  size: 21,
+                  color: gw.textPrimary80,
+                ),
+                title: 'Disconnect',
+                subtitle: session.peer.metadata.name,
+                onTap: () {
+                  Navigator.of(context).pop();
+                  WalletConnectController.instance.disconnect();
+                },
+              ),
+          ],
+        );
+      },
     );
   }
 }

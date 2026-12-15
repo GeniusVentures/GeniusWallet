@@ -6,6 +6,17 @@
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>geniuswallet</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>geniuswallet</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleDisplayName</key>
 	<string>Genius Wallet</string>
 	<key>CFBundleExecutable</key>
@@ -67,5 +78,7 @@
 	</array>
 	<key>NSNetworkUsageDescription</key>
 	<string>This app requires network access for wallet operations and UPnP device discovery.</string>
+	<key>FlutterDeepLinkingEnabled</key>
+	<false/>
 </dict>
 </plist>
