@@ -1,12 +1,20 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:genius_api/genius_api.dart';
+import 'package:genius_api/models/network.dart';
 import 'package:genius_wallet/dashboard/transactions/cubit/transactions_cubit.dart';
 import 'package:genius_wallet/gnus_bridge/gnus_origin.dart';
+import 'package:genius_wallet/gnus_bridge/gnus_rpc_handler.dart';
 import 'package:genius_wallet/navigation/router.dart';
+import 'package:genius_wallet/providers/network_provider.dart';
 import 'package:genius_wallet/reown/gnus_wallet_connect.dart';
 import 'package:genius_wallet/reown/handle_dapp_requests.dart';
+import 'package:genius_wallet/reown/wallet_connect_controller.dart';
 import 'package:genius_wallet/reown/wallet_connect_host.dart';
 import 'package:genius_wallet/theme/gw_colors.dart';
+import 'package:genius_wallet/wallets/cubit/wallet_details_cubit.dart';
+import 'package:provider/provider.dart';
 import 'package:reown_walletkit/reown_walletkit.dart';
 
 import '../gnus_bridge/gnus_fakes.dart';
@@ -14,6 +22,43 @@ import 'fake_wallet_kit.dart';
 
 final _origin = GnusOrigin.parse(GnusTransport.walletconnect, dashboardUrl);
 
+const _eth = Network(
+  name: 'Ethereum',
+  symbol: 'ETH',
+  nativeSymbol: 'eth',
+  chainId: 1,
+  rpcUrl: 'https://eth.invalid',
+);
+
+const _base = Network(
+  name: 'Base',
+  symbol: 'base',
+  nativeSymbol: 'eth',
+  chainId: 8453,
+  rpcUrl: 'https://base.invalid',
+);
+
+const _amoy = Network(
+  name: 'Amoy',
+  symbol: 'AMOY',
+  nativeSymbol: 'amoy',
+  chainId: 80002,
+  rpcUrl: 'https://amoy.invalid',
+);
+
+/// Fixed [NetworkProvider.networks], so the approved chains are the ones a
+/// test names rather than whatever the asset catalogue holds.
+class _SeededNetworks extends NetworkProvider {
+  _SeededNetworks(this._networks);
+
+  final List<Network> _networks;
+
+  @override
+  List<Network> get networks => _networks;
+}
+
+/// A bare navigator under the app's real `navigatorKey`, with no host: for
+/// tests that drive a request handler directly.
 Future<void> _pumpApp(WidgetTester tester) => tester.pumpWidget(
   MaterialApp(
     navigatorKey: navigatorKey,
@@ -22,30 +67,58 @@ Future<void> _pumpApp(WidgetTester tester) => tester.pumpWidget(
   ),
 );
 
-WalletConnectHost _host(
+/// Mounts the shell's host over a gnus harness, on a kit a test fills. The
+/// controller is replaced wholesale, as the app would find it mounted.
+Future<void> _pumpHost(
+  WidgetTester tester,
   GnusHarness h,
   FakeWalletKit kit, {
   bool devBuild = false,
-}) => WalletConnectHost(
-  geniusApi: h.api,
-  walletDetails: h.walletDetails,
-  transactions: TransactionsCubit(),
-  handler: h.build(),
-  signableChainIds: () => const [1, 8453],
-  devBuild: devBuild,
-  walletKit: kit,
-  init: () async {},
-);
+  List<Network> networks = const [_eth, _base],
+}) async {
+  final controller = WalletConnectController(walletKit: kit, init: () async {});
+  WalletConnectController.instance = controller;
+  await tester.pumpWidget(
+    MaterialApp(
+      navigatorKey: navigatorKey,
+      theme: ThemeData(extensions: [GWColors.dark()]),
+      home: MultiProvider(
+        providers: [
+          Provider<GeniusApi>.value(value: h.api),
+          ChangeNotifierProvider<NetworkProvider>.value(
+            value: _SeededNetworks(networks),
+          ),
+          BlocProvider<TransactionsCubit>.value(value: TransactionsCubit()),
+          RepositoryProvider<GnusRpcHandler>.value(value: h.build()),
+        ],
+        child: BlocProvider<WalletDetailsCubit>.value(
+          value: h.walletDetails,
+          child: WalletConnectHost(
+            devBuild: devBuild,
+            child: const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    ),
+  );
+  // Let the controller's init complete and the host attach its listeners.
+  await tester.pump();
+}
 
 void main() {
+  setUp(() {
+    WalletConnectController.instance = null;
+  });
+  tearDown(() {
+    WalletConnectController.instance = null;
+  });
+
   group('tracer', () {
     testWidgets('a verified proposal is approved with the gnus method and '
         'eip155:80002', (tester) async {
       final h = (await tester.runAsync(GnusHarness.create))!;
       final kit = FakeWalletKit();
-      final host = _host(h, kit);
-      await _pumpApp(tester);
-      expect(await host.start(), isTrue);
+      await _pumpHost(tester, h, kit);
 
       kit.proposal.broadcast(proposalEvent());
       await tester.pumpAndSettle();
@@ -58,7 +131,6 @@ void main() {
       expect(eip155.chains, contains('eip155:80002'));
       expect(eip155.events, contains('gnus_accountsChanged'));
       expect(eip155.accounts, contains('eip155:80002:$gnusTestWalletAddress'));
-      host.dispose();
       await tester.runAsync(h.dispose);
     });
 
@@ -67,9 +139,7 @@ void main() {
     ) async {
       final h = (await tester.runAsync(GnusHarness.create))!;
       final kit = FakeWalletKit();
-      final host = _host(h, kit);
-      await _pumpApp(tester);
-      await host.start();
+      await _pumpHost(tester, h, kit);
 
       kit.proposal.broadcast(
         proposalEvent(
@@ -90,7 +160,6 @@ void main() {
         'eth_signTypedData',
       ]);
       expect(eip155.events, ['chainChanged', 'accountsChanged']);
-      host.dispose();
       await tester.runAsync(h.dispose);
     });
 
@@ -238,9 +307,7 @@ void main() {
     ) async {
       final h = (await tester.runAsync(GnusHarness.create))!;
       final kit = FakeWalletKit();
-      final host = _host(h, kit);
-      await _pumpApp(tester);
-      await host.start();
+      await _pumpHost(tester, h, kit);
 
       kit.proposal.broadcast(proposalEvent(validation: Validation.SCAM));
       await tester.pump();
@@ -250,7 +317,6 @@ void main() {
       expect(kit.rejections.single.reason.message, contains('flagged'));
       expect(find.text('Allow'), findsNothing);
       expect(find.textContaining('flagged this site'), findsOneWidget);
-      host.dispose();
       await tester.pumpAndSettle(const Duration(seconds: 10));
       await tester.runAsync(h.dispose);
     });
@@ -260,9 +326,7 @@ void main() {
     ) async {
       final h = (await tester.runAsync(GnusHarness.create))!;
       final kit = FakeWalletKit();
-      final host = _host(h, kit);
-      await _pumpApp(tester);
-      await host.start();
+      await _pumpHost(tester, h, kit);
 
       kit.proposal.broadcast(proposalEvent(validation: null));
       await tester.pump();
@@ -271,7 +335,6 @@ void main() {
       expect(kit.approvals, isEmpty);
       expect(kit.rejections.single.reason.message, contains('verified'));
       expect(find.textContaining('could not be verified'), findsOneWidget);
-      host.dispose();
       await tester.pumpAndSettle(const Duration(seconds: 10));
       await tester.runAsync(h.dispose);
     });
@@ -285,9 +348,7 @@ void main() {
           '${entry.value ? 'asks' : 'refuses'}', (tester) async {
         final h = (await tester.runAsync(GnusHarness.create))!;
         final kit = FakeWalletKit();
-        final host = _host(h, kit, devBuild: true);
-        await _pumpApp(tester);
-        await host.start();
+        await _pumpHost(tester, h, kit, devBuild: true);
 
         kit.proposal.broadcast(
           proposalEvent(url: entry.key, validation: Validation.UNKNOWN),
@@ -297,7 +358,6 @@ void main() {
 
         expect(find.text('Allow'), entry.value ? findsOneWidget : findsNothing);
         expect(kit.rejections.length, entry.value ? 0 : 1);
-        host.dispose();
         await tester.pumpAndSettle(const Duration(seconds: 10));
         await tester.runAsync(h.dispose);
       });
@@ -311,18 +371,7 @@ void main() {
       (tester) async {
         final h = (await tester.runAsync(GnusHarness.create))!;
         final kit = FakeWalletKit();
-        final host = WalletConnectHost(
-          geniusApi: h.api,
-          walletDetails: h.walletDetails,
-          transactions: TransactionsCubit(),
-          handler: h.build(),
-          signableChainIds: () => const [1, 80002],
-          devBuild: false,
-          walletKit: kit,
-          init: () async {},
-        );
-        await _pumpApp(tester);
-        await host.start();
+        await _pumpHost(tester, h, kit, networks: const [_eth, _amoy]);
 
         kit.proposal.broadcast(
           proposalEvent(
@@ -352,7 +401,6 @@ void main() {
           'gnus_jobUpdated',
         ]);
         expect(eip155.chains, ['eip155:1', 'eip155:80002']);
-        host.dispose();
         await tester.runAsync(h.dispose);
       },
     );
@@ -362,9 +410,7 @@ void main() {
     ) async {
       final h = (await tester.runAsync(GnusHarness.create))!;
       final kit = FakeWalletKit();
-      final host = _host(h, kit);
-      await _pumpApp(tester);
-      await host.start();
+      await _pumpHost(tester, h, kit);
 
       kit.proposal.broadcast(
         proposalEvent(
@@ -379,7 +425,6 @@ void main() {
       final eip155 = kit.approvals.single.namespaces['eip155']!;
       expect(eip155.methods, isNot(contains('gnus_getAddress')));
       expect(eip155.chains, ['eip155:1', 'eip155:8453']);
-      host.dispose();
       await tester.runAsync(h.dispose);
     });
 
@@ -388,9 +433,7 @@ void main() {
     ) async {
       final h = (await tester.runAsync(GnusHarness.create))!;
       final kit = FakeWalletKit()..failApprovals = 1;
-      final host = _host(h, kit);
-      await _pumpApp(tester);
-      await host.start();
+      await _pumpHost(tester, h, kit);
 
       kit.proposal.broadcast(proposalEvent());
       await tester.pumpAndSettle();
@@ -399,7 +442,6 @@ void main() {
 
       expect(kit.approvals, isEmpty);
       expect(kit.rejections.single.id, 1);
-      host.dispose();
       await tester.runAsync(h.dispose);
     });
   });

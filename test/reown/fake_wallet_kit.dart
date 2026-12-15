@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'package:genius_wallet/reown/wallet_connect_host.dart';
-
 // IExpirer is not re-exported by reown_walletkit.
 // ignore: depend_on_referenced_packages
 import 'package:reown_core/pairing/i_expirer.dart';
@@ -62,30 +60,6 @@ class FakeCore implements IReownCore {
 
   @override
   IPairing pairing = FakePairing();
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-/// A host whose SDK never starts, so a mounted Connect control stays idle and
-/// touches nothing.
-class UnstartedWalletConnectHost implements WalletConnectHost {
-  @override
-  Future<bool> start() async => false;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-/// A host whose SDK is up and answers with [walletKit].
-class StartedWalletConnectHost implements WalletConnectHost {
-  StartedWalletConnectHost(this.walletKit);
-
-  @override
-  final ReownWalletKit walletKit;
-
-  @override
-  Future<bool> start() async => true;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

@@ -40,13 +40,11 @@ import 'package:genius_wallet/components/overlay/nav_destinations.dart';
 import 'package:genius_wallet/network/network_dropdown_selector.dart';
 import 'package:genius_wallet/providers/network_tokens_provider.dart';
 import 'package:genius_wallet/reown/reown_connect_button.dart';
-import 'package:genius_wallet/reown/wallet_connect_host.dart';
 import 'package:genius_wallet/theme/genius_wallet_consts.dart';
 import 'package:genius_wallet/theme/gw_colors.dart';
 import 'package:genius_wallet/utils/wallet_utils.dart';
 import 'package:genius_wallet/wallets/cubit/wallet_details_cubit.dart';
 
-import '../reown/fake_wallet_kit.dart' show UnstartedWalletConnectHost;
 import '../theme/theme_contrast_test.dart' show contrastRatio;
 
 /// See `account_drawer_show_test.dart` for why this is `implements` plus a
@@ -105,22 +103,19 @@ Future<WalletDetailsCubit> _pumpHeader(
   addTearDown(cubit.close);
 
   await tester.pumpWidget(
-    RepositoryProvider<WalletConnectHost>.value(
-      value: UnstartedWalletConnectHost(),
-      child: BlocProvider<WalletDetailsCubit>.value(
-        value: cubit,
-        child: MaterialApp(
-          theme: dark
-              ? ThemeData.dark().copyWith(extensions: [GWColors.dark()])
-              : ThemeData.light().copyWith(extensions: [GWColors.light()]),
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(
-              context,
-            ).copyWith(textScaler: TextScaler.linear(textScale)),
-            child: child!,
-          ),
-          home: const Scaffold(appBar: MobileHeader()),
+    BlocProvider<WalletDetailsCubit>.value(
+      value: cubit,
+      child: MaterialApp(
+        theme: dark
+            ? ThemeData.dark().copyWith(extensions: [GWColors.dark()])
+            : ThemeData.light().copyWith(extensions: [GWColors.light()]),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
         ),
+        home: const Scaffold(appBar: MobileHeader()),
       ),
     ),
   );

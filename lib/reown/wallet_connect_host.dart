@@ -1,117 +1,162 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/material.dart';
 import 'package:genius_api/genius_api.dart';
 import 'package:genius_api/types/wallet_type.dart';
 import 'package:genius_wallet/components/toast/toast_manager.dart';
 import 'package:genius_wallet/dashboard/transactions/cubit/transactions_cubit.dart';
+import 'package:genius_wallet/dev/dev_flags.dart' show kShowDevTools;
 import 'package:genius_wallet/gnus_bridge/gnus_rpc_handler.dart';
 import 'package:genius_wallet/navigation/router.dart';
+import 'package:genius_wallet/providers/network_provider.dart';
 import 'package:genius_wallet/reown/approve_dapp_connection_drawer.dart';
 import 'package:genius_wallet/reown/gnus_wallet_connect.dart';
 import 'package:genius_wallet/reown/handle_dapp_requests.dart';
-import 'package:genius_wallet/reown/reown_walletkit_instance.dart';
 import 'package:genius_wallet/reown/utilities.dart';
+import 'package:genius_wallet/reown/wallet_connect_controller.dart';
+import 'package:genius_wallet/reown/wallet_connect_link.dart';
 import 'package:genius_wallet/wallets/cubit/wallet_details_cubit.dart';
+import 'package:provider/provider.dart';
 import 'package:reown_walletkit/reown_walletkit.dart' hide Wallet;
 
-/// Owns the WalletConnect listeners for the app's lifetime, so a proposal or
-/// request is answered whatever is on screen.
-class WalletConnectHost {
-  /// [walletKit] and [init] default to the app's shared instance; tests pass
-  /// a fake.
-  WalletConnectHost({
-    required this.geniusApi,
-    required this.walletDetails,
-    required this.transactions,
-    required this.handler,
-    required this.signableChainIds,
-    required this.devBuild,
-    ReownWalletKit? walletKit,
-    Future<void> Function()? init,
-  }) : _walletKit = walletKit,
-       _init = init;
+/// Sits over the shell in both layouts so the dApp listeners live in exactly
+/// one place and a pairing deep link is answered wherever it arrived.
+class WalletConnectHost extends StatefulWidget {
+  const WalletConnectHost({
+    super.key,
+    required this.child,
+    this.devBuild = kDebugMode && kShowDevTools,
+  });
 
-  final GeniusApi geniusApi;
-  final WalletDetailsCubit walletDetails;
-  final TransactionsCubit transactions;
-  final GnusRpcHandler handler;
-
-  /// The chains the wallet can sign on, read when a proposal arrives.
-  final Iterable<int> Function() signableChainIds;
+  final Widget child;
 
   /// Whether a loopback page may be trusted without Verify.
   final bool devBuild;
-  final ReownWalletKit? _walletKit;
-  final Future<void> Function()? _init;
 
-  ReownWalletKit get walletKit => _walletKit ?? WalletKitInstance().walletKit;
+  @override
+  State<WalletConnectHost> createState() => _WalletConnectHostState();
+}
 
-  Future<bool>? _pending;
-  StreamSubscription<WalletDetailsState>? _walletChanges;
+class _WalletConnectHostState extends State<WalletConnectHost> {
+  late final WalletConnectController _controller;
+  late final GeniusApi _geniusApi;
+  late final WalletDetailsCubit _walletDetailsCubit;
+  late final TransactionsCubit _transactionsCubit;
+  late final GnusRpcHandler _gnusHandler;
+  late final StreamSubscription<WalletDetailsState> _walletSub;
+
+  bool _listenersAttached = false;
+  void Function()? _sessionRequestDisposer;
+  void Function()? _gnusRequestDisposer;
+  late final void Function(SessionProposalEvent?) _sessionProposalHandler;
+
   ({String? address, WalletType? type, int? chainId}) _watched = (
     address: null,
     type: null,
     chainId: null,
   );
   Future<void> _synced = Future<void>.value();
-  bool _attached = false;
-  bool _disposed = false;
-  void Function()? _stopDappRequests;
-  void Function()? _stopGnusRequests;
 
-  /// Starts the SDK and attaches the listeners once. False when the SDK did
-  /// not start; the next call tries again.
-  Future<bool> start() {
-    if (_attached) {
-      return Future.value(true);
-    }
-    return _pending ??= _start().whenComplete(() => _pending = null);
+  @override
+  void initState() {
+    super.initState();
+    _controller = WalletConnectController.instance;
+    _geniusApi = context.read<GeniusApi>();
+    _walletDetailsCubit = context.read<WalletDetailsCubit>();
+    _transactionsCubit = context.read<TransactionsCubit>();
+    _gnusHandler = context.read<GnusRpcHandler>();
+    _sessionProposalHandler = _onSessionProposal;
+
+    _watched = _watch(_walletDetailsCubit.state);
+    _walletSub = _walletDetailsCubit.stream.listen((state) {
+      _maybePairPendingLink();
+      _onWalletDetails(state);
+    });
+    _controller.addListener(_onControllerChanged);
+    pendingPairing.addListener(_maybePairPendingLink);
+
+    // Starts the wallet kit (and restores any active session); a failure is
+    // only logged here and retried by the next pair or connect press.
+    unawaited(_controller.ensureStarted());
+    // A remount lands on an already-started controller, which returns from
+    // ensureStarted without notifying — attach here too, not only from the
+    // change notification.
+    _onControllerChanged();
+    _maybePairPendingLink();
   }
 
-  Future<bool> _start() async {
-    try {
-      await (_init ?? WalletKitInstance().initOnce)();
-    } catch (e) {
-      debugPrint('WalletConnect start failed ${e.runtimeType}');
-      return false;
-    }
-    if (_disposed) {
-      return false;
-    }
-    walletKit.onSessionProposal.subscribe(_onProposal);
-    _stopDappRequests = handleDappRequests(
-      walletKit: walletKit,
-      geniusApi: geniusApi,
-      walletDetailsCubit: walletDetails,
-      transactionsCubit: transactions,
-    );
-    _stopGnusRequests = handleGnusRequests(
-      walletKit: walletKit,
-      handler: handler,
-      devBuild: devBuild,
-    );
-    _watched = _watch(walletDetails.state);
-    _walletChanges = walletDetails.stream.listen(_onWalletDetails);
-    _attached = true;
-    return true;
-  }
-
+  @override
   void dispose() {
-    _disposed = true;
-    if (!_attached) {
+    pendingPairing.removeListener(_maybePairPendingLink);
+    _controller.removeListener(_onControllerChanged);
+    unawaited(_walletSub.cancel());
+    if (_listenersAttached) {
+      _controller.walletKit.onSessionProposal.unsubscribe(
+        _sessionProposalHandler,
+      );
+      _sessionRequestDisposer?.call();
+      _gnusRequestDisposer?.call();
+      _listenersAttached = false;
+    }
+    super.dispose();
+  }
+
+  void _onControllerChanged() {
+    if (_controller.isStarted && !_listenersAttached) {
+      _attachWalletKitListeners();
+    }
+  }
+
+  void _maybePairPendingLink() {
+    final wcUri = pendingPairing.value;
+    if (wcUri == null || _walletDetailsCubit.state.selectedWallet == null) {
       return;
     }
-    walletKit.onSessionProposal.unsubscribe(_onProposal);
-    unawaited(_walletChanges?.cancel());
-    _stopDappRequests?.call();
-    _stopGnusRequests?.call();
-    _attached = false;
+    // Cleared before pairing: the notifier and the cubit can both fire for
+    // one link, and a second link arriving mid-pair must not be lost to a
+    // stale value either.
+    pendingPairing.value = null;
+    unawaited(
+      _controller.pair(wcUri).then((paired) {
+        if (paired) {
+          return;
+        }
+        forgetPairingLink(wcUri);
+        if (navigatorKey.currentContext != null) {
+          showToast(
+            navigatorKey.currentContext!,
+            "This WalletConnect link couldn't be used. Ask for a new one.",
+            type: ToastType.error,
+          );
+        }
+      }),
+    );
+  }
+
+  void _attachWalletKitListeners() {
+    if (_listenersAttached) {
+      return;
+    }
+    _listenersAttached = true;
+
+    _sessionRequestDisposer = handleDappRequests(
+      walletKit: _controller.walletKit,
+      geniusApi: _geniusApi,
+      walletDetailsCubit: _walletDetailsCubit,
+      transactionsCubit: _transactionsCubit,
+    );
+    _gnusRequestDisposer = handleGnusRequests(
+      walletKit: _controller.walletKit,
+      handler: _gnusHandler,
+      devBuild: widget.devBuild,
+    );
+    _controller.walletKit.onSessionProposal.subscribe(_sessionProposalHandler);
   }
 
   Future<void> _reject(int id, ReownSignError reason) async {
     try {
-      await walletKit.rejectSession(id: id, reason: reason);
+      await _controller.walletKit.rejectSession(id: id, reason: reason);
     } catch (e) {
       debugPrint('WalletConnect reject failed ${e.runtimeType}');
     }
@@ -165,7 +210,7 @@ class WalletConnectHost {
   // is never shared.
   Future<void> _syncAccounts(Wallet? wallet) async {
     final signer = wallet != null && walletCanSign(wallet) ? wallet : null;
-    for (final session in walletKit.getActiveSessions().values) {
+    for (final session in _controller.walletKit.getActiveSessions().values) {
       final eip155 = session.namespaces['eip155'];
       if (eip155 == null) {
         continue;
@@ -173,7 +218,7 @@ class WalletConnectHost {
       final follows = eip155.methods.any(isGnusMethod);
       if (signer != null && follows) {
         try {
-          await walletKit.updateSession(
+          await _controller.walletKit.updateSession(
             topic: session.topic,
             namespaces: {
               ...session.namespaces,
@@ -207,7 +252,7 @@ class WalletConnectHost {
 
   Future<void> _syncChain(int chainId) async {
     final chain = 'eip155:$chainId';
-    for (final session in walletKit.getActiveSessions().values) {
+    for (final session in _controller.walletKit.getActiveSessions().values) {
       final eip155 = session.namespaces['eip155'];
       if (eip155 != null && _chainsOf(eip155).contains(chain)) {
         await _emit(session, 'chainChanged', chainId, chain);
@@ -225,7 +270,7 @@ class WalletConnectHost {
       return;
     }
     try {
-      await walletKit.emitSessionEvent(
+      await _controller.walletKit.emitSessionEvent(
         topic: session.topic,
         chainId: chain,
         event: SessionEventParams(name: name, data: data),
@@ -238,7 +283,7 @@ class WalletConnectHost {
   /// The selected wallet when it can sign. Otherwise the proposal is
   /// rejected, the user is told why, and the result is null.
   Future<Wallet?> _signerOrReject(int proposalId) async {
-    final wallet = walletDetails.state.selectedWallet;
+    final wallet = _walletDetailsCubit.state.selectedWallet;
     if (wallet != null && walletCanSign(wallet)) {
       return wallet;
     }
@@ -257,7 +302,7 @@ class WalletConnectHost {
     return null;
   }
 
-  Future<void> _onProposal(SessionProposalEvent? event) async {
+  Future<void> _onSessionProposal(SessionProposalEvent? event) async {
     if (event == null) {
       return;
     }
@@ -273,7 +318,7 @@ class WalletConnectHost {
       final check = gnusProposalOrigin(
         event.verifyContext,
         metadata.url,
-        devBuild: devBuild,
+        devBuild: widget.devBuild,
       );
       final origin = check.origin;
       if (origin == null) {
@@ -303,15 +348,23 @@ class WalletConnectHost {
       iconUrl = null;
     }
 
-    final chainIds = signableChainIds().toList();
-
-    if (navigatorKey.currentContext == null) {
+    if (!mounted || navigatorKey.currentContext == null) {
+      // Nobody can show the approve drawer: reject rather than leave the
+      // dApp waiting on a proposal that will never be answered.
       await _reject(
         event.id,
         Errors.getSdkError(Errors.USER_REJECTED).toSignError(),
       );
       return;
     }
+    // Read before the drawer awaits: every chain the wallet can sign on,
+    // not just mainnet, because a session approved for one chain can never
+    // carry a request for another. A catalogue entry with no RPC is one
+    // the wallet cannot act on, so it is not claimed.
+    final chainIds = Provider.of<NetworkProvider>(
+      context,
+      listen: false,
+    ).networks.where(canSignOn).map((network) => network.chainId!).toList();
 
     try {
       final approved = await ApproveDappConnectionDrawer.show(
@@ -338,7 +391,7 @@ class WalletConnectHost {
         ...(chainIds.isEmpty ? const [1] : chainIds),
         if (gnusMethods.isNotEmpty) kGnusWalletConnectChainId,
       };
-      await walletKit.approveSession(
+      await _controller.walletKit.approveSession(
         id: event.id,
         namespaces: {
           'eip155': eip155Namespace(
@@ -357,5 +410,10 @@ class WalletConnectHost {
         const ReownSignError(code: -32000, message: 'Could not connect'),
       );
     }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return widget.child;
   }
 }

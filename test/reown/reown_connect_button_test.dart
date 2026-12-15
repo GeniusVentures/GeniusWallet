@@ -1,14 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genius_wallet/components/loading/gw_spinner.dart';
 import 'package:genius_wallet/reown/reown_connect_button.dart';
-import 'package:genius_wallet/reown/wallet_connect_host.dart';
+import 'package:genius_wallet/reown/wallet_connect_controller.dart';
 import 'package:genius_wallet/theme/gw_appearance.dart';
 import 'package:genius_wallet/theme/gw_colors.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:reown_walletkit/reown_walletkit.dart';
 
 import '../theme/theme_contrast_test.dart' show contrastRatio, themeFor;
 import 'fake_wallet_kit.dart';
@@ -28,21 +28,22 @@ Future<FakeWalletKit> _pump(
   if (connected) {
     kit.activeSessions['topic-1'] = sessionData();
   }
+  final controller = WalletConnectController(walletKit: kit, init: () async {});
+  WalletConnectController.instance = controller;
+  await controller.ensureStarted();
+
   await tester.pumpWidget(
-    RepositoryProvider<WalletConnectHost>.value(
-      value: StartedWalletConnectHost(kit),
-      child: MaterialApp(
-        theme: themeFor(mode),
-        home: const Scaffold(body: Center(child: ReownConnectButton())),
-      ),
+    MaterialApp(
+      theme: themeFor(mode),
+      home: const Scaffold(body: Center(child: ReownConnectButton())),
     ),
   );
   await tester.pumpAndSettle();
   return kit;
 }
 
-/// Lets the 15 s connect timeout the button schedules after the sheet closes
-/// run out, so no timer outlives the test.
+/// Pumps past any delayed work the sheet or a toast scheduled, so no timer
+/// outlives the test.
 Future<void> _drainTimeout(WidgetTester tester) =>
     tester.pump(const Duration(seconds: 16));
 
@@ -50,6 +51,13 @@ const _phone = 390.0;
 const _desktop = 1400.0;
 
 void main() {
+  setUp(() {
+    WalletConnectController.instance = null;
+  });
+  tearDown(() {
+    WalletConnectController.instance = null;
+  });
+
   for (final mode in GWAppearanceMode.values) {
     group('ReownConnectButton on a phone -- $mode', () {
       testWidgets('connected reads as connected, in a success colour that '
@@ -123,6 +131,28 @@ void main() {
 
     expect(kit.disconnects, ['topic-1']);
     expect(find.text('Disconnect Dashboard?'), findsNothing);
+  });
+
+  group('the shared session', () {
+    testWidgets('the label follows the wallet disconnecting', (tester) async {
+      await _pump(tester, width: _desktop, connected: true);
+
+      expect(find.text('Disconnect'), findsOneWidget);
+
+      await tester.tap(find.text('Disconnect'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Connect'), findsOneWidget);
+    });
+
+    testWidgets('the label follows a dApp-side delete', (tester) async {
+      final kit = await _pump(tester, width: _desktop, connected: true);
+
+      kit.delete.broadcast(SessionDelete('topic-1'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Connect'), findsOneWidget);
+    });
   });
 
   group('the pairing sheet', () {

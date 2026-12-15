@@ -33,6 +33,7 @@ import 'package:genius_wallet/network/network_dropdown_selector.dart';
 import 'package:genius_wallet/network/network_page.dart';
 import 'package:genius_wallet/onboarding/routes/wallet_routes.dart';
 import 'package:genius_wallet/providers/network_provider.dart';
+import 'package:genius_wallet/reown/wallet_connect_host.dart';
 import 'package:genius_wallet/screens/banxa_buy_screen.dart';
 import 'package:genius_wallet/screens/splash.dart';
 import 'package:genius_wallet/send/send_screen.dart';
@@ -168,12 +169,15 @@ final geniusWalletRouter = GoRouter(
     ShellRoute(
       observers: [WebOverlayGate.shellPopupRoutes],
       builder: (context, state, child) {
-        if (!GeniusBreakpoints.useDesktopOverlay(context) ||
-            GeniusBreakpoints.isMobileApp()) {
-          return MobileOverlay(child: child);
-        } else {
-          return DesktopOverlay(child: child);
-        }
+        // The host wraps BOTH layouts: the dApp listeners and the pairing of
+        // a pending deep link must exist wherever the shell is showing.
+        return WalletConnectHost(
+          child:
+              !GeniusBreakpoints.useDesktopOverlay(context) ||
+                  GeniusBreakpoints.isMobileApp()
+              ? MobileOverlay(child: child)
+              : DesktopOverlay(child: child),
+        );
       },
       routes: [
         GoRoute(path: '/dashboard', builder: (_, _) => const DashboardScreen()),

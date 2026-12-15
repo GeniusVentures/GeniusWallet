@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:genius_wallet/components/buttons/gw_button.dart';
 import 'package:genius_wallet/components/overlay/mobile_header.dart'
@@ -7,7 +5,7 @@ import 'package:genius_wallet/components/overlay/mobile_header.dart'
 import 'package:genius_wallet/components/overlays/gw_dialog.dart';
 import 'package:genius_wallet/components/toast/toast_manager.dart';
 import 'package:genius_wallet/reown/pair_dapp_drawer.dart';
-import 'package:genius_wallet/reown/wallet_connect_host.dart';
+import 'package:genius_wallet/reown/wallet_connect_controller.dart';
 import 'package:genius_wallet/theme/genius_wallet_consts.dart';
 import 'package:genius_wallet/theme/genius_wallet_gradient.dart';
 import 'package:genius_wallet/theme/genius_wallet_typography.dart';
@@ -15,9 +13,11 @@ import 'package:genius_wallet/theme/gw_colors.dart';
 import 'package:genius_wallet/theme/gw_context_extension.dart';
 import 'package:genius_wallet/theme/nav_chip_style.dart';
 import 'package:genius_wallet/utils/breakpoints.dart';
-import 'package:provider/provider.dart';
 import 'package:reown_walletkit/reown_walletkit.dart';
 
+/// The navbar's connect control. The WalletKit session is not this button's:
+/// [WalletConnectController] owns it, so a session started anywhere (a
+/// pairing deep link included) is the session this button reports.
 class ReownConnectButton extends StatefulWidget {
   const ReownConnectButton({super.key});
 
@@ -26,73 +26,37 @@ class ReownConnectButton extends StatefulWidget {
 }
 
 class _ReownConnectButtonState extends State<ReownConnectButton> {
-  ReownWalletKit get walletKit => _host.walletKit;
-  SessionData? _session;
+  WalletConnectController get _controller => WalletConnectController.instance;
+
   bool _isConnecting = false;
   bool _isDisconnecting = false;
   bool _hasError = false;
-  late final WalletConnectHost _host;
-  bool _listenersAttached = false;
-  late final void Function(SessionConnect?) _sessionConnectHandler;
 
   @override
   void initState() {
     super.initState();
-    _host = context.read<WalletConnectHost>();
-    _initializeWalletKit();
+    _controller.addListener(_onControllerChanged);
   }
 
   @override
   void dispose() {
-    if (_listenersAttached) {
-      walletKit.onSessionConnect.unsubscribe(_sessionConnectHandler);
-      _listenersAttached = false;
-    }
+    _controller.removeListener(_onControllerChanged);
     super.dispose();
   }
 
-  Future<void> _initializeWalletKit() async {
-    if (!await _host.start()) {
+  void _onControllerChanged() {
+    if (!mounted) {
       return;
     }
-
-    try {
-      final sessions = walletKit.getActiveSessions();
-      if (sessions.isNotEmpty) {
-        final restored = sessions.values.first;
-
-        setState(() {
-          _session = restored;
-        });
-
-        debugPrint("🔄 Session restored: ${restored.peer.metadata.name}");
-      }
-
-      _attachWalletKitListeners();
-    } catch (e) {
-      debugPrint("❌ WalletKit initialization failed: $e");
-    }
-  }
-
-  void _attachWalletKitListeners() {
-    if (_listenersAttached) {
-      return;
-    }
-
-    _sessionConnectHandler = (event) {
-      if (!mounted || event == null) {
-        return;
-      }
-
-      setState(() {
-        _session = event.session;
+    // Always rebuild: the session may just have ended (this wallet's own
+    // disconnect or a dApp delete), and build re-reads it. The flags only
+    // reset when there is a session to report.
+    setState(() {
+      if (_controller.session != null) {
         _isConnecting = false;
         _hasError = false;
-      });
-      debugPrint("✅ Connected to ${event.session.peer.metadata.name}");
-    };
-    walletKit.onSessionConnect.subscribe(_sessionConnectHandler);
-    _listenersAttached = true;
+      }
+    });
   }
 
   Future<void> _connect() async {
@@ -105,9 +69,7 @@ class _ReownConnectButtonState extends State<ReownConnectButton> {
       _hasError = false;
     });
 
-    final started = await _host.start();
-
-    if (!started) {
+    if (!await _controller.ensureStarted()) {
       if (!mounted) {
         return;
       }
@@ -126,10 +88,6 @@ class _ReownConnectButtonState extends State<ReownConnectButton> {
       }
       return;
     }
-
-    // Init may have just succeeded on this press after an earlier failure --
-    // attach the session listeners now (idempotent, no-op if already done).
-    _attachWalletKitListeners();
 
     try {
       // Started, not awaited: the sheet opens at once and the QR view waits
@@ -151,7 +109,7 @@ class _ReownConnectButtonState extends State<ReownConnectButton> {
         return;
       }
 
-      if (_session == null) {
+      if (_controller.session == null) {
         setState(() {
           _isConnecting = false;
         });
@@ -170,7 +128,11 @@ class _ReownConnectButtonState extends State<ReownConnectButton> {
   /// Null when the relay round trip fails; the failure is logged by type only.
   Future<String?> _createPairingUri() async {
     try {
-      final CreateResponse pairingInfo = await walletKit.core.pairing.create();
+      final CreateResponse pairingInfo = await _controller
+          .walletKit
+          .core
+          .pairing
+          .create();
       return pairingInfo.uri.toString();
     } catch (e) {
       debugPrint('❌ Pairing create failed: ${e.runtimeType}');
@@ -179,41 +141,24 @@ class _ReownConnectButtonState extends State<ReownConnectButton> {
   }
 
   Future<bool> _tryPair(Uri uri) async {
-    try {
-      await walletKit.pair(uri: uri);
-      return true;
-    } catch (e) {
-      debugPrint('❌ WalletKit pair failed: ${e.runtimeType}');
-      if (mounted) {
-        setState(() {
-          _isConnecting = false;
-          _hasError = true;
-        });
-      }
-      return false;
+    final paired = await _controller.pair(uri);
+    if (!paired && mounted) {
+      setState(() {
+        _isConnecting = false;
+        _hasError = true;
+      });
     }
+    return paired;
   }
 
   Future<void> _disconnect() async {
-    if (_session == null || _isDisconnecting) {
+    if (_controller.session == null || _isDisconnecting) {
       return;
     }
 
     _isDisconnecting = true;
     try {
-      await walletKit.disconnectSession(
-        topic: _session!.topic,
-        reason: Errors.getSdkError(Errors.USER_DISCONNECTED).toSignError(),
-      );
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _session = null;
-        _hasError = false;
-      });
-    } catch (e) {
-      debugPrint('❌ Disconnect failed: $e');
+      await _controller.disconnect();
     } finally {
       _isDisconnecting = false;
     }
@@ -244,7 +189,7 @@ class _ReownConnectButtonState extends State<ReownConnectButton> {
   }
 
   String? get _peerName {
-    final name = _session?.peer.metadata.name.trim();
+    final name = _controller.session?.peer.metadata.name.trim();
     return name == null || name.isEmpty ? null : name;
   }
 
@@ -256,7 +201,7 @@ class _ReownConnectButtonState extends State<ReownConnectButton> {
     // (transparent fill + 1px state-coloured outline), decided 2026-07-26,
     // sketch 039-B -- so this appearance read only matters for idle's brand
     // colour.
-    final isConnected = _session != null;
+    final isConnected = _controller.session != null;
 
     final isMobile = !GeniusBreakpoints.useDesktopLayout(context);
 
