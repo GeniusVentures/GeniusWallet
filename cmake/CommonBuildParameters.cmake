@@ -98,6 +98,16 @@ set(RocksDB_DIR "${THIRDPARTY_BUILD_DIR}/rocksdb/lib/cmake/rocksdb")
 set(RocksDB_INCLUDE_DIR "${THIRDPARTY_BUILD_DIR}/rocksdb/include")
 find_package(RocksDB CONFIG REQUIRED)
 
+# VulkanHeaders
+# vk-bootstrap's package config (vk-bootstrap-config.cmake) resolves its
+# required Vulkan::Headers target via `find_package(VulkanHeaders CONFIG)` and
+# only falls back to find_package(Vulkan) when that is not found -- both are
+# tried WITHOUT REQUIRED, and it then fails with "Unable to locate required
+# dependency Vulkan::Headers!". So Vulkan::Headers must be provided up front,
+# on every platform. Mirrors SuperGenius and GeniusSDK.
+set(VulkanHeaders_DIR "${THIRDPARTY_BUILD_DIR}/Vulkan-Headers/share/cmake/VulkanHeaders" CACHE PATH "Path to Vulkan-Headers install folder")
+find_package(VulkanHeaders CONFIG REQUIRED)
+
 #Find VUlkan
 #
 # On Apple platforms (macOS and iOS alike), create the Vulkan::Vulkan target
@@ -116,8 +126,13 @@ if(APPLE)
     if(NOT TARGET Vulkan::Vulkan)
         set(_MVK_LIB "${THIRDPARTY_BUILD_DIR}/moltenvk/lib/libMoltenVK.a")
         add_library(Vulkan::Vulkan STATIC IMPORTED GLOBAL)
+        # Headers come from the vendored Vulkan-Headers, NOT from the copy
+        # bundled inside the MoltenVK install: vk-bootstrap is built against the
+        # vendored headers, and mixing in a different Vulkan header version
+        # causes unknown-type errors in VkBootstrapDispatch.h /
+        # VkBootstrapFeatureChain.h. Same choice SuperGenius and GeniusSDK make.
         set_target_properties(Vulkan::Vulkan PROPERTIES
-            INTERFACE_INCLUDE_DIRECTORIES "${THIRDPARTY_BUILD_DIR}/moltenvk/include"
+            INTERFACE_INCLUDE_DIRECTORIES "${THIRDPARTY_BUILD_DIR}/Vulkan-Headers/include"
             IMPORTED_LOCATION "${_MVK_LIB}"
         )
         # Frameworks MoltenVK links against; inherited by every consumer of
