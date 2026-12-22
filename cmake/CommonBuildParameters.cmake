@@ -99,43 +99,78 @@ set(RocksDB_INCLUDE_DIR "${THIRDPARTY_BUILD_DIR}/rocksdb/include")
 find_package(RocksDB CONFIG REQUIRED)
 
 #Find VUlkan
+#
+# On Apple platforms (macOS and iOS alike), create the Vulkan::Vulkan target
+# manually pointing at the static libMoltenVK.a built by thirdparty (a single
+# self-contained archive that prelinks the shader converter/SPIRV
+# dependencies) and skip find_package(Vulkan) entirely.  The former
+# xcodebuild flow installed moltenvk/build/lib/MoltenVK.xcframework; the
+# thirdparty CMake ExternalProject (build/cmake/MoltenVKStatic.cmake) now
+# installs moltenvk/{include,lib/libMoltenVK.a} instead, and pointing
+# FindVulkan at the removed xcframework fails at generate time with
+# "Unable to parse plist file".  MoltenVK is a complete Vulkan implementation
+# that exports the full loader API, exactly as MNN's Vulkan backend uses it.
+# Mirrors SuperGenius build/OSX, build/iOS and SGProcessingManager's
+# cmake/CommonBuildParameters.cmake.
 if(APPLE)
-    if(IOS)
-        # Settings specifically for iOS
-        set(Vulkan_INCLUDE_DIR "${THIRDPARTY_BUILD_DIR}/moltenvk/build/include")
-        set(Vulkan_LIBRARY "${THIRDPARTY_BUILD_DIR}/moltenvk/build/lib/MoltenVK.xcframework")
-    else()
-        # Settings for macOS
-        set(Vulkan_INCLUDE_DIR "${THIRDPARTY_BUILD_DIR}/moltenvk/build/include/")
-        set(Vulkan_LIBRARY "${THIRDPARTY_BUILD_DIR}/moltenvk/build/lib/MoltenVK.xcframework")
-    endif()
-endif()
-find_package(Vulkan)
+    if(NOT TARGET Vulkan::Vulkan)
+        set(_MVK_LIB "${THIRDPARTY_BUILD_DIR}/moltenvk/lib/libMoltenVK.a")
+        add_library(Vulkan::Vulkan STATIC IMPORTED GLOBAL)
+        set_target_properties(Vulkan::Vulkan PROPERTIES
+            INTERFACE_INCLUDE_DIRECTORIES "${THIRDPARTY_BUILD_DIR}/moltenvk/include"
+            IMPORTED_LOCATION "${_MVK_LIB}"
+        )
+        # Frameworks MoltenVK links against; inherited by every consumer of
+        # Vulkan::Vulkan. AppKit does not exist on iOS (ld: framework 'AppKit'
+        # not found); MoltenVK uses UIKit there.
+        target_link_libraries(Vulkan::Vulkan INTERFACE
+            "-framework Metal"
+            "-framework IOSurface"
+            "-framework QuartzCore"
+            "-framework Foundation"
+            "-framework CoreFoundation"
+            "-framework CoreGraphics"
+            "-framework IOKit"
+        )
+        if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+            target_link_libraries(Vulkan::Vulkan INTERFACE "-framework AppKit")
+        else()
+            target_link_libraries(Vulkan::Vulkan INTERFACE "-framework UIKit")
+        endif()
 
-if(NOT TARGET Vulkan::Vulkan)
-    # DEFINED takes the variable NAME. Written as $ENV{...} the value is
-    # expanded first, so this asked whether a variable named after the SDK
-    # path existed -- never true, and the set below always ran.
-    if(NOT DEFINED ENV{VULKAN_SDK})
-        set(ENV{VULKAN_SDK} "${THIRDPARTY_BUILD_DIR}/Vulkan-Loader")
+        # libMoltenVK.a embeds ObjC categories (MTLSamplerDescriptor+MoltenVK
+        # etc.) whose category symbols are LOCAL: static-archive linking never
+        # pulls them, so without -ObjC vkCreateSampler dies in
+        # doesNotRecognizeSelector: setBorderColorMVK:.
+        set_property(TARGET Vulkan::Vulkan APPEND PROPERTY INTERFACE_LINK_OPTIONS "-Wl,-ObjC")
     endif()
+else()
+    find_package(Vulkan)
 
-    # The published thirdparty package splits Vulkan in two: Vulkan-Loader
-    # carries bin/ and lib/, Vulkan-Headers carries the headers. A tree built
-    # from source ALSO leaves headers in Vulkan-Loader/include, so VULKAN_SDK
-    # alone resolves on a developer machine and finds no headers on a clean
-    # checkout -- CMake then fails with "missing: Vulkan_INCLUDE_DIR" having
-    # located the .lib. Name both halves, the way the Apple branch above
-    # does, and only where they are actually present.
-    if(NOT Vulkan_INCLUDE_DIR AND EXISTS "${THIRDPARTY_BUILD_DIR}/Vulkan-Headers/include")
-        set(Vulkan_INCLUDE_DIR "${THIRDPARTY_BUILD_DIR}/Vulkan-Headers/include")
+    if(NOT TARGET Vulkan::Vulkan)
+        # DEFINED takes the variable NAME. Written as $ENV{...} the value is
+        # expanded first, so this asked whether a variable named after the SDK
+        # path existed -- never true, and the set below always ran.
+        if(NOT DEFINED ENV{VULKAN_SDK})
+            set(ENV{VULKAN_SDK} "${THIRDPARTY_BUILD_DIR}/Vulkan-Loader")
+        endif()
+
+        # The published thirdparty package splits Vulkan in two: Vulkan-Loader
+        # carries bin/ and lib/, Vulkan-Headers carries the headers. A tree built
+        # from source ALSO leaves headers in Vulkan-Loader/include, so VULKAN_SDK
+        # alone resolves on a developer machine and finds no headers on a clean
+        # checkout -- CMake then fails with "missing: Vulkan_INCLUDE_DIR" having
+        # located the .lib. Name both halves, and only where they are present.
+        if(NOT Vulkan_INCLUDE_DIR AND EXISTS "${THIRDPARTY_BUILD_DIR}/Vulkan-Headers/include")
+            set(Vulkan_INCLUDE_DIR "${THIRDPARTY_BUILD_DIR}/Vulkan-Headers/include")
+        endif()
+
+        if(NOT Vulkan_LIBRARY AND EXISTS "${THIRDPARTY_BUILD_DIR}/Vulkan-Loader/lib/vulkan-1.lib")
+            set(Vulkan_LIBRARY "${THIRDPARTY_BUILD_DIR}/Vulkan-Loader/lib/vulkan-1.lib")
+        endif()
+
+        find_package(Vulkan REQUIRED)
     endif()
-
-    if(NOT Vulkan_LIBRARY AND EXISTS "${THIRDPARTY_BUILD_DIR}/Vulkan-Loader/lib/vulkan-1.lib")
-        set(Vulkan_LIBRARY "${THIRDPARTY_BUILD_DIR}/Vulkan-Loader/lib/vulkan-1.lib")
-    endif()
-
-    find_package(Vulkan REQUIRED)
 endif()
 
 # vk-bootstrap and shaderc -- SGProcessingManager's exported SGProcessors and
