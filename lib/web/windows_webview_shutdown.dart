@@ -8,8 +8,6 @@ class WindowsWebViewShutdown {
   final Set<WindowsWebViewDisposer> _disposers = <WindowsWebViewDisposer>{};
   Future<void>? _disposeAllFuture;
 
-  bool get hasActiveWebViews => _disposers.isNotEmpty;
-
   void register(WindowsWebViewDisposer disposer) {
     _disposers.add(disposer);
   }

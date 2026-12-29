@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show AppExitType;
+import 'dart:ui' show AppExitResponse, AppExitType;
 
 import 'package:device_preview/device_preview.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -46,6 +46,7 @@ import 'package:genius_wallet/utils/secret_clipboard.dart';
 import 'package:genius_wallet/wallets/cubit/wallet_details_cubit.dart';
 import 'package:genius_wallet/web/web_utils.dart';
 import 'package:genius_wallet/web/windows_webview_shutdown.dart';
+import 'package:genius_wallet/window_closer.dart';
 import 'package:go_router/go_router.dart';
 import 'package:local_secure_storage/local_secure_storage.dart';
 import 'package:provider/provider.dart';
@@ -195,13 +196,7 @@ Future<void> main() async {
         addFakeSGNUSTransactions(geniusApi.getSGNUSTransactionsController());
       }
 
-      if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
-        await windowManager.ensureInitialized();
-        if (Platform.isLinux) {
-          await windowManager.setPreventClose(true);
-        }
-        windowManager.addListener(MyWindowListener(geniusApi));
-      }
+      await initWindowClose(geniusApi, Platform.operatingSystem);
 
       runApp(
         MultiProvider(
@@ -308,43 +303,43 @@ class _StartupBlockedScreen extends StatelessWidget {
   }
 }
 
-class MyWindowListener extends WindowListener {
-  final GeniusApi geniusApi;
-  bool _isClosing = false;
+Future<void> initWindowClose(GeniusApi api, String platform) async {
+  if (platform != 'windows' && platform != 'macos' && platform != 'linux') {
+    return;
+  }
+  await windowManager.ensureInitialized();
+  final closer = WindowCloser(
+    hide: platform == 'linux' ? null : windowManager.hide,
+    disposeWebViews: platform == 'windows'
+        ? WindowsWebViewShutdown.instance.disposeAll
+        : null,
+    waitForJob: api.waitForJobCall,
+    shutdownSdk: api.shutdownSDK,
+    end: () async {
+      if (platform == 'linux') {
+        // Destroying the GTK view while the engine runs aborts GL teardown.
+        final response = await WidgetsBinding.instance.exitApplication(
+          AppExitType.required,
+        );
+        if (response == AppExitResponse.cancel) {
+          throw StateError('Required exit cancelled');
+        }
+      } else {
+        await windowManager.destroy();
+      }
+    },
+  );
+  windowManager.addListener(MyWindowListener(closer));
+  await windowManager.setPreventClose(true);
+}
 
-  MyWindowListener(this.geniusApi);
+class MyWindowListener extends WindowListener {
+  MyWindowListener(this._closer);
+
+  final WindowCloser _closer;
 
   @override
-  void onWindowClose() async {
-    if (_isClosing) {
-      return;
-    }
-    _isClosing = true;
-
-    if (Platform.isWindows &&
-        WindowsWebViewShutdown.instance.hasActiveWebViews) {
-      try {
-        await WindowsWebViewShutdown.instance.disposeAll().timeout(
-          const Duration(seconds: 3),
-        );
-      } catch (e) {
-        debugPrint("Window close: webview dispose timed out/failed: $e");
-      }
-    }
-
-    await geniusApi.waitForJobCall();
-    final result = geniusApi.shutdownSDK();
-    debugPrint("Window closed. GeniusApi shutdown: $result");
-
-    // On Linux, destroying the GTK window disposes the Flutter view while the
-    // engine still runs, and its GL teardown aborts the process. Quitting
-    // through the engine leaves the window alone until the process is gone.
-    if (Platform.isLinux) {
-      await WidgetsBinding.instance.exitApplication(AppExitType.required);
-      return;
-    }
-    await windowManager.destroy();
-  }
+  Future<void> onWindowClose() => _closer.close();
 }
 
 class AppLifecycleHandler extends StatefulWidget {

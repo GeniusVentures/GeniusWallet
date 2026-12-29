@@ -9,7 +9,6 @@ import 'package:genius_wallet/theme/gw_context_extension.dart';
 import 'package:genius_wallet/web/web_chrome_helpers.dart';
 import 'package:genius_wallet/web/windows_webview_shutdown.dart';
 import 'package:webview_windows/webview_windows.dart';
-import 'package:window_manager/window_manager.dart';
 
 class WebViewWindows extends StatefulWidget {
   final String url;
@@ -43,7 +42,6 @@ class _WebViewWindowsState extends State<WebViewWindows> {
   void initState() {
     super.initState();
     WindowsWebViewShutdown.instance.register(_disposeWebViewResources);
-    unawaited(windowManager.setPreventClose(true));
     _urlFocusNode.addListener(_onUrlFocusChange);
     _initializeWebView();
 
@@ -207,9 +205,6 @@ class _WebViewWindowsState extends State<WebViewWindows> {
   @override
   void dispose() {
     WindowsWebViewShutdown.instance.unregister(_disposeWebViewResources);
-    if (!WindowsWebViewShutdown.instance.hasActiveWebViews) {
-      unawaited(windowManager.setPreventClose(false));
-    }
     unawaited(_disposeWebViewResources());
     super.dispose();
   }
