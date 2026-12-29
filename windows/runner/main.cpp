@@ -61,6 +61,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
+  // Clear the controller before child teardown can send WM_PARENTNOTIFY.
+  window.Destroy();
   ::CoUninitialize();
   return EXIT_SUCCESS;
 }
