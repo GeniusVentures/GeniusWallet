@@ -5,7 +5,6 @@ import 'package:genius_wallet/banxa/checkout/checkout_rules.dart';
 import 'package:genius_wallet/components/loading.dart';
 import 'package:genius_wallet/web/windows_webview_shutdown.dart';
 import 'package:webview_windows/webview_windows.dart';
-import 'package:window_manager/window_manager.dart';
 
 /// Loads Banxa checkout in WebView2 inside the app. WebView2 has no navigation
 /// veto, so the order poller, not the return URL, decides when checkout is done.
@@ -36,7 +35,6 @@ class _CheckoutWebViewWindowsState extends State<CheckoutWebViewWindows> {
   void initState() {
     super.initState();
     WindowsWebViewShutdown.instance.register(_disposeResources);
-    unawaited(windowManager.setPreventClose(true));
     unawaited(_start());
   }
 
@@ -88,9 +86,6 @@ class _CheckoutWebViewWindowsState extends State<CheckoutWebViewWindows> {
   @override
   void dispose() {
     WindowsWebViewShutdown.instance.unregister(_disposeResources);
-    if (!WindowsWebViewShutdown.instance.hasActiveWebViews) {
-      unawaited(windowManager.setPreventClose(false));
-    }
     unawaited(_disposeResources());
     super.dispose();
   }

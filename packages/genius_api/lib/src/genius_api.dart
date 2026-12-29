@@ -475,6 +475,8 @@ class GeniusApi {
   final _walletsController = BehaviorSubject<List<Wallet>>.seeded([]);
   late String _address;
   bool _isSdkInitialized = false;
+  GeniusNodeReturnValue? _shutdownResult;
+  AsyncError? _shutdownFailure;
   // Memoized deliberately, never reset: initSDK()'s only caller is
   // AppBloc._onInitializeSDK, gated by router.dart's sdkStatus ==
   // AppStatus.initial, which goes permanently false once that handler
@@ -662,6 +664,8 @@ class GeniusApi {
       return;
     }
 
+    // The native node needs shutdown even if publishing its address fails.
+    onNativeSdkStarted();
     var rawAddress = _ffiBridgePrebuilt.sgnsLib.GeniusSDKGetAddress();
     _address = rawAddress.address.toDartString(131);
 
@@ -1126,13 +1130,40 @@ class GeniusApi {
     _sgnusTransactionsController.dispose();
   }
 
+  @visibleForTesting
+  void onNativeSdkStarted() {
+    _shutdownResult = null;
+    _shutdownFailure = null;
+  }
+
+  // Window close and lifecycle detach can both request the same shutdown.
   GeniusNodeReturnValue shutdownSDK() {
+    final previous = _shutdownResult;
+    if (previous != null) {
+      return previous;
+    }
+    final failure = _shutdownFailure;
+    if (failure != null) {
+      Error.throwWithStackTrace(failure.error, failure.stackTrace);
+    }
+
     _isSdkInitialized = false;
-    final result = _ffiBridgePrebuilt.sgnsLib.GeniusSDKShutdown();
-    final mappedResult = _mapNodeReturnValue(result);
-    debugPrint("Shutting Down SDK: $mappedResult");
-    dispose();
-    return mappedResult;
+    try {
+      final result = shutdownNativeSdk();
+      _shutdownResult = result;
+      debugPrint("Shutting Down SDK: $result");
+      return result;
+    } catch (error, stack) {
+      _shutdownFailure = AsyncError(error, stack);
+      rethrow;
+    } finally {
+      dispose();
+    }
+  }
+
+  @protected
+  GeniusNodeReturnValue shutdownNativeSdk() {
+    return _mapNodeReturnValue(_ffiBridgePrebuilt.sgnsLib.GeniusSDKShutdown());
   }
 
   // ponytail: the SDK holds one global mutex for the whole cost call (it makes
@@ -1206,15 +1237,15 @@ class GeniusApi {
         return op();
       });
 
+  static const jobCallTimeout = Duration(seconds: 10);
+
   /// Resolves once an in-flight process call has finished, or after [timeout],
   /// so a burned job does not meet a shut-down node. The window-close path
   /// awaits it before [shutdownSDK].
   // ponytail: only window close waits; the `detached` shutdown is synchronous
   // and a close mid-burn is uncovered. Upgrade: one job-call queue that
   // shutdown drains.
-  Future<void> waitForJobCall({
-    Duration timeout = const Duration(seconds: 10),
-  }) async {
+  Future<void> waitForJobCall({Duration timeout = jobCallTimeout}) async {
     final pending = _processInFlight;
     if (pending == null) {
       return;
