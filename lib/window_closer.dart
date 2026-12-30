@@ -20,6 +20,9 @@ class WindowCloser {
   final Future<void> Function() end;
   final void Function(int) forceExit;
   bool _closing = false;
+  bool _shutdownDone = false;
+
+  bool get shutdownDone => _shutdownDone;
 
   Future<void> close() async {
     if (_closing) {
@@ -35,6 +38,7 @@ class WindowCloser {
     } catch (e) {
       debugPrint('Window close: SDK shutdown failed: ${e.runtimeType}');
     } finally {
+      _shutdownDone = true;
       if (!await _attempt('exit', end)) {
         forceExit(1);
       }

@@ -475,6 +475,7 @@ class GeniusApi {
   final _walletsController = BehaviorSubject<List<Wallet>>.seeded([]);
   late String _address;
   bool _isSdkInitialized = false;
+  bool _hasStartedNativeSdk = false;
   GeniusNodeReturnValue? _shutdownResult;
   AsyncError? _shutdownFailure;
   // Memoized deliberately, never reset: initSDK()'s only caller is
@@ -497,6 +498,8 @@ class GeniusApi {
   };
 
   bool get isSdkInitialized => _isSdkInitialized;
+
+  bool get hasStartedNativeSdk => _hasStartedNativeSdk;
 
   /// The SDK's config folder, with a trailing slash. Usable before init.
   Future<String> get jsonFilePath async =>
@@ -1132,6 +1135,7 @@ class GeniusApi {
 
   @visibleForTesting
   void onNativeSdkStarted() {
+    _hasStartedNativeSdk = true;
     _shutdownResult = null;
     _shutdownFailure = null;
   }
