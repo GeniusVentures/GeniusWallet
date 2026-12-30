@@ -26,7 +26,7 @@ String getExplorerUrl(String coinSymbol, String txHash) {
     'pol':
         'https://polygonscan.com/tx/', // assuming 'pol' is a mislabeling of 'polygon'
     'base': 'https://basescan.org/tx/',
-    'zec': 'https://zcha.in/transactions/',
+    'zec': 'https://zecblock.com/tx/',
   };
 
   final baseUrl = explorerMap[lowercaseSymbol];
