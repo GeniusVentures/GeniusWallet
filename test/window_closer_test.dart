@@ -34,6 +34,11 @@ class _Api extends Fake implements GeniusApi {
   bool hasStartedNativeSdk = true;
 
   @override
+  void appClosing() {
+    log.add('closing');
+  }
+
+  @override
   Future<void> waitForJobCall({Duration? timeout}) async {
     log.add('wait');
   }
@@ -45,7 +50,8 @@ class _Api extends Fake implements GeniusApi {
   }
 }
 
-const _order = ['hide', 'dispose', 'wait', 'shutdown', 'end'];
+const _steps = ['hide', 'dispose', 'wait', 'shutdown', 'node stopped', 'end'];
+const _order = ['closing', ..._steps];
 
 WindowCloser _recording(List<String> log, {String? fails, String? hangs}) {
   Future<void> step(String name) {
@@ -60,15 +66,18 @@ WindowCloser _recording(List<String> log, {String? fails, String? hangs}) {
   }
 
   return WindowCloser(
+    beginClose: () => log.add('closing'),
     hide: () => step('hide'),
     disposeWebViews: () => step('dispose'),
     waitForJob: () => step('wait'),
+    jobCallTimeout: GeniusApi.jobCallTimeout,
     shutdownSdk: () {
       log.add('shutdown');
       if (fails == 'shutdown') {
         throw StateError('shutdown');
       }
     },
+    nodeStopped: () => step('node stopped'),
     end: () => step('end'),
     forceExit: (code) => log.add('exit $code'),
   );
@@ -85,6 +94,10 @@ void main() {
       final log = <String>[];
       final api = _Api(log)..hasStartedNativeSdk = false;
       final destroyReply = Completer<AppExitResponse>();
+      messenger.setMockMethodCallHandler(nodeRunningChannel, (call) async {
+        log.add('${call.method} ${call.arguments}');
+        return null;
+      });
       messenger.setMockMethodCallHandler(channel, (call) async {
         log.add(call.method);
         if (call.method == 'setPreventClose') {
@@ -100,6 +113,7 @@ void main() {
       });
       addTearDown(() {
         messenger.setMockMethodCallHandler(channel, null);
+        messenger.setMockMethodCallHandler(nodeRunningChannel, null);
         final listener = windowManager.listeners.single as MyWindowListener;
         binding.removeObserver(listener);
         windowManager.removeListener(listener);
@@ -109,9 +123,11 @@ void main() {
       expect(log, [
         'ensureInitialized',
         'setPreventClose',
+        'closing',
         'hide',
         'wait',
         'shutdown',
+        'setNodeRunning false',
         'destroy',
       ]);
     },
@@ -134,11 +150,16 @@ void main() {
           log.add(call.method);
           return null;
         });
+        messenger.setMockMethodCallHandler(nodeRunningChannel, (call) async {
+          log.add('${call.method} ${call.arguments}');
+          return null;
+        });
         Future<void> disposeView() async => log.add('dispose');
         WindowsWebViewShutdown.instance.register(disposeView);
         addTearDown(() {
           WindowsWebViewShutdown.instance.unregister(disposeView);
           messenger.setMockMethodCallHandler(channel, null);
+          messenger.setMockMethodCallHandler(nodeRunningChannel, null);
           for (final listener
               in windowManager.listeners.whereType<MyWindowListener>()) {
             binding.removeObserver(listener);
@@ -160,10 +181,12 @@ void main() {
         expect(log, [
           'ensureInitialized',
           'setPreventClose',
+          'closing',
           if (platform != 'linux') 'hide',
           if (platform == 'windows') 'dispose',
           'wait',
           'shutdown',
+          if (platform == 'macos') 'setNodeRunning false',
           platform == 'linux' ? 'exit required' : 'destroy',
         ]);
       },
@@ -177,11 +200,11 @@ void main() {
       final replies = <AppExitResponse>[];
       unawaited(listener.didRequestAppExit().then(replies.add));
       clock.flushMicrotasks();
-      expect(log, ['hide', 'dispose', 'wait']);
+      expect(log, ['closing', 'hide', 'dispose', 'wait']);
       unawaited(listener.didRequestAppExit().then(replies.add));
       clock.flushMicrotasks();
       expect(replies, [AppExitResponse.cancel, AppExitResponse.cancel]);
-      expect(log, ['hide', 'dispose', 'wait']);
+      expect(log, ['closing', 'hide', 'dispose', 'wait']);
       clock.elapse(GeniusApi.jobCallTimeout);
       expect(log, _order);
     });
@@ -205,7 +228,7 @@ void main() {
           clock.flushMicrotasks();
         }
         expect(reply, AppExitResponse.cancel);
-        expect(log, ['hide', 'dispose', 'wait']);
+        expect(log, ['closing', 'hide', 'dispose', 'wait']);
         clock.elapse(GeniusApi.jobCallTimeout);
         expect(log, _order);
       });
@@ -220,6 +243,7 @@ void main() {
       final job = Completer<void>();
       final listener = MyWindowListener(
         WindowCloser(
+          beginClose: () => log.add('closing'),
           disposeWebViews: () {
             log.add('dispose');
             return disposal.future;
@@ -228,6 +252,7 @@ void main() {
             log.add('wait');
             return job.future;
           },
+          jobCallTimeout: GeniusApi.jobCallTimeout,
           shutdownSdk: () {
             log.add('shutdown');
             log.add('returned');
@@ -237,19 +262,44 @@ void main() {
       );
       final closing = listener.onWindowClose();
       await Future<void>.delayed(Duration.zero);
-      expect(log, ['dispose']);
+      expect(log, ['closing', 'dispose']);
       disposal.complete();
       await Future<void>.delayed(Duration.zero);
-      expect(log, ['dispose', 'wait']);
+      expect(log, ['closing', 'dispose', 'wait']);
       final second = listener.onWindowClose();
       job.complete();
       await Future.wait([closing, second]);
       await listener.onWindowClose();
-      expect(log, ['dispose', 'wait', 'shutdown', 'returned', 'end']);
+      expect(log, [
+        'closing',
+        'dispose',
+        'wait',
+        'shutdown',
+        'returned',
+        'end',
+      ]);
     },
   );
 
-  for (final name in _order) {
+  test('the job wait ends after the timeout the app passes in', () {
+    fakeAsync((clock) {
+      final log = <String>[];
+      final closer = WindowCloser(
+        beginClose: () {},
+        waitForJob: () => Completer<void>().future,
+        jobCallTimeout: const Duration(seconds: 4),
+        shutdownSdk: () => log.add('shutdown'),
+        end: () async => log.add('end'),
+      );
+      unawaited(closer.close());
+      clock.elapse(const Duration(seconds: 3));
+      expect(log, isEmpty);
+      clock.elapse(const Duration(seconds: 1));
+      expect(log, ['shutdown', 'end']);
+    });
+  });
+
+  for (final name in _steps) {
     test('quit finishes if $name throws', () {
       fakeAsync((clock) {
         final log = <String>[];
@@ -272,7 +322,7 @@ void main() {
           unawaited(listener.didRequestAppExit());
           if (name == 'wait') {
             clock.elapse(const Duration(seconds: 9));
-            expect(log, ['hide', 'dispose', 'wait']);
+            expect(log, ['closing', 'hide', 'dispose', 'wait']);
             clock.elapse(const Duration(seconds: 1));
           } else {
             clock.elapse(const Duration(seconds: 3));

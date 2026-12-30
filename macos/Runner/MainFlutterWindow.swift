@@ -5,6 +5,7 @@ import webview_flutter_wkwebview
 
 class MainFlutterWindow: NSWindow {
   private var gnusBridge: GnusWebBridge?
+  private var nodeChannel: FlutterMethodChannel?
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController.init()
@@ -31,6 +32,18 @@ class MainFlutterWindow: NSWindow {
     gnusBridge = GnusWebBridge(
       messenger: flutterViewController.registrar(forPlugin: "GnusWebBridge").messenger,
       registry: flutterViewController)
+    let channel = FlutterMethodChannel(
+      name: "ai.gnus.genius_wallet/node",
+      binaryMessenger: flutterViewController.registrar(forPlugin: "NodeState").messenger)
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "setNodeRunning", let running = call.arguments as? Bool else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      (NSApp.delegate as? AppDelegate)?.nodeRunning = running
+      result(nil)
+    }
+    nodeChannel = channel
 
     super.awakeFromNib()
   }

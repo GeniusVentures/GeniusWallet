@@ -5,6 +5,7 @@ import 'dart:ui' show AppExitResponse, AppExitType;
 import 'package:device_preview/device_preview.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:genius_api/genius_api.dart';
 import 'package:genius_wallet/account/node_switch_toasts.dart';
@@ -147,7 +148,8 @@ Future<void> main() async {
           const StartupBlockedApp(
             title: 'Genius Wallet is already running',
             message:
-                'Switch to the open window, or quit it before starting another.',
+                'The other copy may still be closing. Switch to its window, '
+                'or try again in a moment if no window is open.',
           ),
         );
         return;
@@ -162,7 +164,10 @@ Future<void> main() async {
         runApp(storageBlocked);
         return;
       }
-      final geniusApi = GeniusApi(secureStorage: secureStorage);
+      final geniusApi = GeniusApi(
+        secureStorage: secureStorage,
+        setNodeRunning: _nodeRunningReporter(Platform.operatingSystem),
+      );
 
       final networkProvider = NetworkProvider();
       await networkProvider.loadNetworks();
@@ -303,18 +308,35 @@ class _StartupBlockedScreen extends StatelessWidget {
   }
 }
 
+/// macOS only: its runner refuses a second quit while the node runs, so Dart
+/// reports the node over this channel before the native start and after the
+/// shutdown.
+const nodeRunningChannel = MethodChannel('ai.gnus.genius_wallet/node');
+
+Future<void> Function(bool running)? _nodeRunningReporter(String platform) {
+  if (platform != 'macos') {
+    return null;
+  }
+  return (running) =>
+      nodeRunningChannel.invokeMethod<void>('setNodeRunning', running);
+}
+
 Future<void> initWindowClose(GeniusApi api, String platform) async {
   if (platform != 'windows' && platform != 'macos' && platform != 'linux') {
     return;
   }
   await windowManager.ensureInitialized();
+  final setNodeRunning = _nodeRunningReporter(platform);
   final closer = WindowCloser(
+    beginClose: api.appClosing,
     hide: platform == 'linux' ? null : windowManager.hide,
     disposeWebViews: platform == 'windows'
         ? WindowsWebViewShutdown.instance.disposeAll
         : null,
     waitForJob: api.waitForJobCall,
+    jobCallTimeout: GeniusApi.jobCallTimeout,
     shutdownSdk: api.shutdownSDK,
+    nodeStopped: setNodeRunning == null ? null : () => setNodeRunning(false),
     end: () async {
       if (platform == 'linux') {
         // Destroying the GTK view while the engine runs aborts GL teardown.
