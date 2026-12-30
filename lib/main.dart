@@ -329,17 +329,35 @@ Future<void> initWindowClose(GeniusApi api, String platform) async {
       }
     },
   );
-  windowManager.addListener(MyWindowListener(closer));
+  final listener = MyWindowListener(
+    closer,
+    hasStartedNativeSdk: () => api.hasStartedNativeSdk,
+  );
+  windowManager.addListener(listener);
+  if (platform == 'macos') {
+    WidgetsBinding.instance.addObserver(listener);
+  }
   await windowManager.setPreventClose(true);
 }
 
-class MyWindowListener extends WindowListener {
-  MyWindowListener(this._closer);
+class MyWindowListener extends WindowListener with WidgetsBindingObserver {
+  MyWindowListener(this._closer, {this.hasStartedNativeSdk});
 
   final WindowCloser _closer;
+  final bool Function()? hasStartedNativeSdk;
 
   @override
   Future<void> onWindowClose() => _closer.close();
+
+  @override
+  Future<AppExitResponse> didRequestAppExit() async {
+    if (_closer.shutdownDone || hasStartedNativeSdk?.call() == false) {
+      return AppExitResponse.exit;
+    }
+    // Until Dart cancels, macOS can accept a second quit without asking Dart again.
+    _closer.close().ignore();
+    return AppExitResponse.cancel;
+  }
 }
 
 class AppLifecycleHandler extends StatefulWidget {

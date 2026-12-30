@@ -31,6 +31,9 @@ class _Api extends Fake implements GeniusApi {
   final List<String> log;
 
   @override
+  bool hasStartedNativeSdk = true;
+
+  @override
   Future<void> waitForJobCall({Duration? timeout}) async {
     log.add('wait');
   }
@@ -67,12 +70,52 @@ WindowCloser _recording(List<String> log, {String? fails, String? hangs}) {
       }
     },
     end: () => step('end'),
-    forceExit: (_) => log.add('exit'),
+    forceExit: (code) => log.add('exit $code'),
   );
 }
 
 void main() {
   final binding = _Binding();
+
+  test(
+    'macOS quit exits before SDK startup and on destroy after shutdown',
+    () async {
+      const channel = MethodChannel('window_manager');
+      final messenger = binding.defaultBinaryMessenger;
+      final log = <String>[];
+      final api = _Api(log)..hasStartedNativeSdk = false;
+      final destroyReply = Completer<AppExitResponse>();
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        log.add(call.method);
+        if (call.method == 'setPreventClose') {
+          expect(await binding.handleRequestAppExit(), AppExitResponse.exit);
+          expect(log, ['ensureInitialized', 'setPreventClose']);
+          api.hasStartedNativeSdk = true;
+          expect(await binding.handleRequestAppExit(), AppExitResponse.cancel);
+        }
+        if (call.method == 'destroy') {
+          destroyReply.complete(await binding.handleRequestAppExit());
+        }
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(channel, null);
+        final listener = windowManager.listeners.single as MyWindowListener;
+        binding.removeObserver(listener);
+        windowManager.removeListener(listener);
+      });
+      await initWindowClose(api, 'macos');
+      expect(await destroyReply.future, AppExitResponse.exit);
+      expect(log, [
+        'ensureInitialized',
+        'setPreventClose',
+        'hide',
+        'wait',
+        'shutdown',
+        'destroy',
+      ]);
+    },
+  );
 
   for (final platform in ['windows', 'macos', 'linux']) {
     test(
@@ -98,6 +141,7 @@ void main() {
           messenger.setMockMethodCallHandler(channel, null);
           for (final listener
               in windowManager.listeners.whereType<MyWindowListener>()) {
+            binding.removeObserver(listener);
             windowManager.removeListener(listener);
           }
         });
@@ -107,6 +151,10 @@ void main() {
           {'isPreventClose': true},
         ]);
         expect(listenerReady, isTrue);
+        if (platform != 'macos') {
+          expect(await binding.handleRequestAppExit(), AppExitResponse.exit);
+          expect(log, ['ensureInitialized', 'setPreventClose']);
+        }
         final listener = windowManager.listeners.single as MyWindowListener;
         await listener.onWindowClose();
         expect(log, [
@@ -120,6 +168,48 @@ void main() {
         ]);
       },
     );
+  }
+
+  test('a second quit cancels immediately during the same job wait', () {
+    fakeAsync((clock) {
+      final log = <String>[];
+      final listener = MyWindowListener(_recording(log, hangs: 'wait'));
+      final replies = <AppExitResponse>[];
+      unawaited(listener.didRequestAppExit().then(replies.add));
+      clock.flushMicrotasks();
+      expect(log, ['hide', 'dispose', 'wait']);
+      unawaited(listener.didRequestAppExit().then(replies.add));
+      clock.flushMicrotasks();
+      expect(replies, [AppExitResponse.cancel, AppExitResponse.cancel]);
+      expect(log, ['hide', 'dispose', 'wait']);
+      clock.elapse(GeniusApi.jobCallTimeout);
+      expect(log, _order);
+    });
+  });
+
+  for (final closeFirst in [true, false]) {
+    final order = closeFirst ? 'quit during close' : 'close during quit';
+    test('$order runs the close sequence once', () {
+      fakeAsync((clock) {
+        final log = <String>[];
+        final listener = MyWindowListener(_recording(log, hangs: 'wait'));
+        AppExitResponse? reply;
+        if (closeFirst) {
+          unawaited(listener.onWindowClose());
+          clock.flushMicrotasks();
+        }
+        unawaited(listener.didRequestAppExit().then((r) => reply = r));
+        clock.flushMicrotasks();
+        if (!closeFirst) {
+          unawaited(listener.onWindowClose());
+          clock.flushMicrotasks();
+        }
+        expect(reply, AppExitResponse.cancel);
+        expect(log, ['hide', 'dispose', 'wait']);
+        clock.elapse(GeniusApi.jobCallTimeout);
+        expect(log, _order);
+      });
+    });
   }
 
   test(
@@ -160,17 +250,26 @@ void main() {
   );
 
   for (final name in _order) {
-    test('close finishes if $name throws', () async {
-      final log = <String>[];
-      await _recording(log, fails: name).close();
-      expect(log, [..._order, if (name == 'end') 'exit']);
+    test('quit finishes if $name throws', () {
+      fakeAsync((clock) {
+        final log = <String>[];
+        final listener = MyWindowListener(_recording(log, fails: name));
+        final replies = <AppExitResponse>[];
+        unawaited(listener.didRequestAppExit().then(replies.add));
+        clock.flushMicrotasks();
+        unawaited(listener.didRequestAppExit().then(replies.add));
+        clock.flushMicrotasks();
+        expect(replies, [AppExitResponse.cancel, AppExitResponse.exit]);
+        expect(log, [..._order, if (name == 'end') 'exit 1']);
+      });
     });
 
     if (name != 'shutdown') {
-      test('close finishes if $name never completes', () {
+      test('quit finishes if $name never completes', () {
         fakeAsync((clock) {
           final log = <String>[];
-          unawaited(_recording(log, hangs: name).close());
+          final listener = MyWindowListener(_recording(log, hangs: name));
+          unawaited(listener.didRequestAppExit());
           if (name == 'wait') {
             clock.elapse(const Duration(seconds: 9));
             expect(log, ['hide', 'dispose', 'wait']);
@@ -178,7 +277,7 @@ void main() {
           } else {
             clock.elapse(const Duration(seconds: 3));
           }
-          expect(log, [..._order, if (name == 'end') 'exit']);
+          expect(log, [..._order, if (name == 'end') 'exit 1']);
         });
       });
     }
