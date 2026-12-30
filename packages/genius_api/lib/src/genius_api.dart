@@ -469,6 +469,7 @@ class GeniusApi {
   );
 
   final LocalWalletStorage _secureStorage;
+  final Future<void> Function(bool running)? _setNodeRunning;
   final _ffiBridgePrebuilt = FFIBridgePrebuilt();
   final _sgnusConnectionController = SGNUSConnectionController();
   final _sgnusTransactionsController = SGNUSTransactionsController();
@@ -476,6 +477,7 @@ class GeniusApi {
   late String _address;
   bool _isSdkInitialized = false;
   bool _hasStartedNativeSdk = false;
+  bool _appClosing = false;
   GeniusNodeReturnValue? _shutdownResult;
   AsyncError? _shutdownFailure;
   // Memoized deliberately, never reset: initSDK()'s only caller is
@@ -520,8 +522,11 @@ class GeniusApi {
   ValueListenable<bool> get secureStorageFailed =>
       LocalWalletStorage.writeFailure;
 
-  GeniusApi({required LocalWalletStorage secureStorage})
-    : _secureStorage = secureStorage;
+  GeniusApi({
+    required LocalWalletStorage secureStorage,
+    Future<void> Function(bool running)? setNodeRunning,
+  }) : _secureStorage = secureStorage,
+       _setNodeRunning = setNodeRunning;
 
   Future<void> requestPermissions() async {
     try {
@@ -602,6 +607,35 @@ class GeniusApi {
     await _initSDK(storedKey);
   }
 
+  /// The window-close path calls it first, so a node start still preparing
+  /// gives up instead of coming up after the shutdown.
+  void appClosing() {
+    _appClosing = true;
+  }
+
+  /// Tells the platform the node is about to run, unless the app is closing.
+  /// The answer says whether the native start may go ahead.
+  @protected
+  Future<bool> allowNodeStart() async {
+    if (_appClosing) {
+      debugPrint('App is closing; the node is not started');
+      return false;
+    }
+    await _setNodeRunning?.call(true);
+    // The close may have begun while the platform was being told.
+    if (_appClosing) {
+      await nodeStartFailed();
+      return false;
+    }
+    return true;
+  }
+
+  /// Takes back the report of [allowNodeStart] when the native start failed.
+  @protected
+  Future<void> nodeStartFailed() async {
+    await _setNodeRunning?.call(false);
+  }
+
   Future<void> _initSDK(StoredKey storedKey) async {
     if (_isSdkInitialized) {
       return;
@@ -610,61 +644,17 @@ class GeniusApi {
     await _initializeAndroidKeyStore();
 
     final basePath = await prepareConfigFiles();
-    final basePathPtr = basePath.toNativeUtf8();
-
     final devConfig = await rootBundle.loadString('assets/dev_config.json');
-    final devConfigPtr = devConfig.toNativeUtf8();
-
-    ffi.Pointer<ffi.Char> retVal;
-    if (storedKey.isMnemonic()) {
-      final started = storedKey.withMnemonic(
-        (mnemonic) => _ffiBridgePrebuilt.sgnsLib.GeniusSDKInitWithMnemonic(
-          basePathPtr.cast(),
-          devConfigPtr.cast(),
-          mnemonic,
-        ),
-      );
-      if (started == null) {
-        debugPrint("Error: failed to decrypt mnemonic");
-        malloc.free(basePathPtr);
-        malloc.free(devConfigPtr);
+    if (!await allowNodeStart()) {
+      return;
+    }
+    try {
+      if (!await _startNativeSdk(storedKey, basePath, devConfig)) {
         return;
       }
-      retVal = started;
-    } else {
-      final privateKey = storedKey.privateKey(
-        TWCoinType.TWCoinTypeEthereum,
-        Uint8List(0),
-      )!;
-      final twLib = _ffiBridgePrebuilt.twLib;
-      final twData = twLib.TWPrivateKeyData(privateKey.nativehandle.cast());
-      final keyBytes = twLib.TWDataBytes(
-        twData,
-      ).asTypedList(twLib.TWDataSize(twData));
-      final length = keyBytes.length * 2;
-      final keyPtr = calloc<Uint8>(length + 1);
-      final hexBuf = keyPtr.asTypedList(length + 1);
-      try {
-        writeHexAscii(keyBytes, hexBuf);
-        retVal = _ffiBridgePrebuilt.sgnsLib.GeniusSDKInitWithKey(
-          basePathPtr.cast(),
-          devConfigPtr.cast(),
-          keyPtr.cast(),
-        );
-      } finally {
-        hexBuf.fillRange(0, hexBuf.length, 0);
-        calloc.free(keyPtr);
-        twLib.TWDataReset(twData);
-        twLib.TWDataDelete(twData);
-        privateKey.delete();
-      }
-    }
-    malloc.free(basePathPtr);
-    malloc.free(devConfigPtr);
-
-    if (retVal == nullptr) {
-      debugPrint("Error: failed to init SDK");
-      return;
+    } catch (_) {
+      await nodeStartFailed();
+      rethrow;
     }
 
     // The native node needs shutdown even if publishing its address fails.
@@ -710,6 +700,72 @@ class GeniusApi {
         debugPrint('Failed to record the SDK account link');
       }
     }
+  }
+
+  /// Starts the native node for [storedKey]. A failed decrypt or start answers
+  /// false with the platform already told; only an unexpected error throws.
+  Future<bool> _startNativeSdk(
+    StoredKey storedKey,
+    String basePath,
+    String devConfig,
+  ) async {
+    final basePathPtr = basePath.toNativeUtf8();
+    final devConfigPtr = devConfig.toNativeUtf8();
+
+    ffi.Pointer<ffi.Char> retVal;
+    if (storedKey.isMnemonic()) {
+      final started = storedKey.withMnemonic(
+        (mnemonic) => _ffiBridgePrebuilt.sgnsLib.GeniusSDKInitWithMnemonic(
+          basePathPtr.cast(),
+          devConfigPtr.cast(),
+          mnemonic,
+        ),
+      );
+      if (started == null) {
+        debugPrint("Error: failed to decrypt mnemonic");
+        malloc.free(basePathPtr);
+        malloc.free(devConfigPtr);
+        await nodeStartFailed();
+        return false;
+      }
+      retVal = started;
+    } else {
+      final privateKey = storedKey.privateKey(
+        TWCoinType.TWCoinTypeEthereum,
+        Uint8List(0),
+      )!;
+      final twLib = _ffiBridgePrebuilt.twLib;
+      final twData = twLib.TWPrivateKeyData(privateKey.nativehandle.cast());
+      final keyBytes = twLib.TWDataBytes(
+        twData,
+      ).asTypedList(twLib.TWDataSize(twData));
+      final length = keyBytes.length * 2;
+      final keyPtr = calloc<Uint8>(length + 1);
+      final hexBuf = keyPtr.asTypedList(length + 1);
+      try {
+        writeHexAscii(keyBytes, hexBuf);
+        retVal = _ffiBridgePrebuilt.sgnsLib.GeniusSDKInitWithKey(
+          basePathPtr.cast(),
+          devConfigPtr.cast(),
+          keyPtr.cast(),
+        );
+      } finally {
+        hexBuf.fillRange(0, hexBuf.length, 0);
+        calloc.free(keyPtr);
+        twLib.TWDataReset(twData);
+        twLib.TWDataDelete(twData);
+        privateKey.delete();
+      }
+    }
+    malloc.free(basePathPtr);
+    malloc.free(devConfigPtr);
+
+    if (retVal == nullptr) {
+      debugPrint("Error: failed to init SDK");
+      await nodeStartFailed();
+      return false;
+    }
+    return true;
   }
 
   Future<void> _initializeAndroidKeyStore() async {
